@@ -218,34 +218,81 @@
 		img.src = url;
 	});
 	form.appendChild(attach); form.appendChild(fileIn);
-	// Speaking instead of typing: the browser turns speech into text (Chrome and Safari), then it is sent.
+	// Speaking instead of typing. With a transcription key (UI.record) the button records a voice message and the
+	// server turns it into text: that works in every phone browser, iPhone included. Without one, the browser's own
+	// speech recognition (Chrome on Android/desktop); on iPhone that never works in a page, so there is no button.
 	var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-	if (UI.voice && SR) {
-		var mic = el('button', 'aisr-attach aisr-mic'); mic.type = 'button'; mic.setAttribute('aria-label', 'הקלטה קולית');
+	var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+	var canRecord = !!(UI.record && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+	if (UI.voice && (canRecord || (SR && !ios))) {
+		var mic = el('button', 'aisr-attach aisr-mic'); mic.type = 'button'; mic.setAttribute('aria-label', 'הקלטת הודעה קולית'); mic.setAttribute('aria-pressed', 'false');
 		mic.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2z"/></svg>';
-		var rec = null, heard = '', micFailed = false;
-		// iPhone/iPad: speech recognition in the page works only in Safari with Siri on, and never in Chrome, Facebook or
-		// Instagram there. The keyboard's own dictation key works everywhere, so on iOS the button opens the keyboard
-		// (focus must happen inside the tap, or iOS will not raise it) and points at that key.
-		var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-		var dictate = function () { input.placeholder = 'הקישו על המיקרופון במקלדת'; input.focus(); };
-		mic.addEventListener('click', function () {
-			if (rec) { rec.stop(); return; }
-			if (busy) return;
-			if (ios || micFailed) { dictate(); return; }
-			try { rec = new SR(); } catch (e) { rec = null; dictate(); return; }
-			var before = input.value.trim(); heard = '';
-			rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false;
-			rec.onresult = function (ev) { var t = ''; for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; heard = t; input.value = (before ? before + ' ' : '') + t; };
-			rec.onerror = function (ev) { if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture' || ev.error === 'network') { heard = ''; micFailed = true; input.placeholder = 'אין גישה למיקרופון. אפשר להקליד'; } };
-			rec.onend = function () {
-				rec = null; mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false');
-				if (input.placeholder === 'דברו עכשיו…') input.placeholder = 'כתבו הודעה…';
-				if (heard.trim()) { track('clicked', { trigger: 'voice' }); sendMessage(input.value); }
+		var PH = 'כתבו הודעה…';
+		var MIC_SVG = mic.innerHTML, STOP_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
+		// While recording the button turns into a stop square: tapping it ends the recording and sends it.
+		var micOn = function (on) { mic.classList.toggle('on', on); mic.setAttribute('aria-pressed', on ? 'true' : 'false'); mic.setAttribute('aria-label', on ? 'עצירה ושליחה' : 'הקלטת הודעה קולית'); if (canRecord) mic.innerHTML = on ? STOP_SVG : MIC_SVG; };
+		var micMsg = function (t) { input.value = ''; input.placeholder = t; setTimeout(function () { if (input.placeholder === t) input.placeholder = PH; }, 4000); };
+		if (canRecord) {
+			var mr = null, stream = null, chunks = [], t0 = 0, tick = null, cancelled = false;
+			var mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].filter(function (m) { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } })[0] || '';
+			var release = function () { clearInterval(tick); tick = null; if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; micOn(false); };
+			var stopRec = function (cancel) { cancelled = !!cancel; if (mr && mr.state !== 'inactive') { try { mr.stop(); } catch (e) { release(); } } else release(); };
+			var upload = function (blob) {
+				input.value = ''; input.placeholder = 'מתמללת את ההקלטה…'; mic.disabled = true;
+				var h = { 'Content-Type': blob.type || mime || 'audio/webm' };
+				if (C.restNonce) h['X-WP-Nonce'] = C.restNonce;
+				fetch(C.rest + '/voice', { method: 'POST', credentials: 'same-origin', headers: h, body: blob })
+					.then(function (r) { if (!r.ok) throw r; return r.json(); })
+					.then(function (d) {
+						mic.disabled = false; input.placeholder = PH;
+						var t = (d && d.text || '').trim();
+						if (!t) { micMsg('לא שמעתי. נסו שוב או כתבו'); return; }
+						input.value = t; track('clicked', { trigger: 'voice' }); sendMessage(t);
+					})
+					.catch(function (r) { mic.disabled = false; micMsg(r && r.status === 429 ? 'הרבה הקלטות. אפשר להקליד' : 'ההקלטה לא נשלחה. נסו שוב או כתבו'); });
 			};
-			mic.classList.add('on'); mic.setAttribute('aria-pressed', 'true'); input.placeholder = 'דברו עכשיו…';
-			try { rec.start(); } catch (e) { rec = null; mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false'); dictate(); }
-		});
+			mic.addEventListener('click', function () {
+				if (mr && mr.state === 'recording') { stopRec(false); return; }
+				if (busy || mic.disabled) return;
+				cancelled = false;
+				navigator.mediaDevices.getUserMedia({ audio: true }).then(function (st) {
+					stream = st; chunks = [];
+					try { mr = mime ? new MediaRecorder(st, { mimeType: mime }) : new MediaRecorder(st); } catch (e) { release(); micMsg('אין גישה למיקרופון. אפשר להקליד'); return; }
+					mr.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
+					mr.onstop = function () {
+						var dur = Date.now() - t0, type = (mr && mr.mimeType) || mime || 'audio/webm';
+						release(); mr = null;
+						if (cancelled) { input.placeholder = PH; return; }
+						if (dur < 700 || !chunks.length) { micMsg('ההקלטה קצרה מדי'); return; }
+						upload(new Blob(chunks, { type: type }));
+					};
+					mr.start(); t0 = Date.now(); micOn(true);
+					var show = function () { var sec = Math.floor((Date.now() - t0) / 1000); input.value = ''; input.placeholder = 'מקליטה… 0:' + (sec < 10 ? '0' : '') + sec + ' ■ לשליחה'; if (sec >= 60) stopRec(false); };
+					show(); tick = setInterval(show, 500);
+				}).catch(function () { release(); micMsg('אין גישה למיקרופון. אפשר להקליד'); });
+			});
+			// Closing the chat or leaving the page mid-recording throws the recording away and frees the microphone.
+			document.addEventListener('visibilitychange', function () { if (document.hidden && mr) stopRec(true); });
+			root.addEventListener('aisr:closed', function () { if (mr) stopRec(true); });
+		} else {
+			var rec = null, heard = '';
+			mic.addEventListener('click', function () {
+				if (rec) { rec.stop(); return; }
+				if (busy) return;
+				try { rec = new SR(); } catch (e) { rec = null; return; }
+				var before = input.value.trim(); heard = '';
+				rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false;
+				rec.onresult = function (ev) { var t = ''; for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; heard = t; input.value = (before ? before + ' ' : '') + t; };
+				rec.onerror = function (ev) { if (ev.error !== 'no-speech' && ev.error !== 'aborted') { heard = ''; micMsg('אין גישה למיקרופון. אפשר להקליד'); } };
+				rec.onend = function () {
+					rec = null; micOn(false);
+					if (input.placeholder === 'דברו עכשיו…') input.placeholder = PH;
+					if (heard.trim()) { track('clicked', { trigger: 'voice' }); sendMessage(input.value); }
+				};
+				micOn(true); input.placeholder = 'דברו עכשיו…';
+				try { rec.start(); } catch (e) { rec = null; micOn(false); input.placeholder = PH; }
+			});
+		}
 		form.appendChild(mic);
 	}
 	form.appendChild(input); form.appendChild(send);
@@ -935,7 +982,7 @@
 		if (!auto) track('opened', { trigger: pendingOpener ? pendingOpener.trigger : 'manual' });
 		fitViewport(); updateBar();
 	}
-	function closePanel() { closeMenu(); panel.hidden = true; root.classList.remove('aisr-open'); updateBar(); }
+	function closePanel() { closeMenu(); panel.hidden = true; root.classList.remove('aisr-open'); updateBar(); try { root.dispatchEvent(new Event('aisr:closed')); } catch (e) {} }
 	launcher.addEventListener('click', function () { panel.hidden ? openPanel(false) : closePanel(); });
 	close.addEventListener('click', closePanel);
 	document.addEventListener('keydown', function (e) {

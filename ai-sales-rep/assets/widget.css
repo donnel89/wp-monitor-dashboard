@@ -342,3 +342,4 @@
 @media (max-width: 640px) {
 	.aisr-sbar { width: calc(100vw - 32px); }
 }
+.aisr-root .aisr-mic:disabled { opacity: .5; }

@@ -328,6 +328,7 @@ class AISR_Frontend {
 				'ui'            => array(
 					'searchbar' => ! empty( $s['ui_searchbar'] ) && ! in_array( $page['type'], array( 'cart', 'checkout' ), true ),
 					'voice'     => ! empty( $s['ui_voice'] ),
+					'record'    => ! empty( $s['ui_voice'] ) && '' !== AISR_Settings::stt_key(), // Recording + server transcription (works on iPhone).
 					'rating'    => ! empty( $s['ui_rating'] ),
 					'report'    => true,
 				),

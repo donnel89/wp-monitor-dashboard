@@ -46,6 +46,15 @@ class AISR_REST {
 		);
 		register_rest_route(
 			self::NS,
+			'/voice',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'voice' ),
+				'permission_callback' => array( __CLASS__, 'public_permission' ),
+			)
+		);
+		register_rest_route(
+			self::NS,
 			'/event',
 			array(
 				'methods'             => 'POST',
@@ -198,6 +207,78 @@ class AISR_REST {
 	}
 
 	/** The options sheet a product card opens (colors, sizes, option fields), to add to the cart from the chat. */
+	/**
+	 * A voice message from the chat: the raw recording in the body (audio/webm or audio/mp4 from iPhone), sent to
+	 * the transcription service and returned as text. Browsers on iPhone cannot turn speech into text themselves.
+	 * The audio is not stored anywhere on this site; only the text goes on, as a normal chat message.
+	 */
+	public static function voice( WP_REST_Request $req ) {
+		$s   = AISR_Settings::all();
+		$key = AISR_Settings::stt_key();
+		if ( empty( $s['enabled'] ) || empty( $s['ui_voice'] ) || '' === $key ) {
+			return new WP_Error( 'aisr_disabled', 'voice disabled', array( 'status' => 503 ) );
+		}
+		if ( 'all' !== $s['visibility'] && ! current_user_can( 'manage_woocommerce' ) ) {
+			return new WP_Error( 'aisr_test_mode', 'chat is in test mode', array( 'status' => 403 ) );
+		}
+		$type = strtolower( trim( explode( ';', (string) $req->get_header( 'content_type' ) )[0] ) );
+		$ext  = array(
+			'audio/webm' => 'webm',
+			'audio/mp4'  => 'mp4',
+			'audio/x-m4a' => 'm4a',
+			'audio/aac'  => 'mp4',
+			'audio/ogg'  => 'ogg',
+			'audio/mpeg' => 'mp3',
+			'audio/wav'  => 'wav',
+		);
+		if ( ! isset( $ext[ $type ] ) ) {
+			return new WP_Error( 'aisr_type', 'unsupported audio', array( 'status' => 415 ) );
+		}
+		$audio = (string) $req->get_body();
+		$len   = strlen( $audio );
+		if ( $len < 800 ) {
+			return new WP_Error( 'aisr_short', 'recording too short', array( 'status' => 400 ) );
+		}
+		if ( $len > 4 * MB_IN_BYTES ) {
+			return new WP_Error( 'aisr_big', 'recording too long', array( 'status' => 413 ) );
+		}
+		if ( self::rate_limited( 'voice', 20, HOUR_IN_SECONDS ) ) {
+			return new WP_Error( 'aisr_rate', 'too many recordings', array( 'status' => 429 ) );
+		}
+
+		// multipart/form-data by hand: wp_remote_post has no file upload helper.
+		$b     = 'aisr' . wp_generate_password( 24, false );
+		$part  = static function ( string $name, string $value ) use ( $b ): string {
+			return "--{$b}\r\nContent-Disposition: form-data; name=\"{$name}\"\r\n\r\n{$value}\r\n";
+		};
+		$hint  = mb_substr( 'שיחה עם חנות קרמיקה בעברית. ' . get_bloginfo( 'name' ) . '. ספל, ספלים, כוס, קערה, צלחת, סדנה, סט, מתנה, משלוח, חנוכה.', 0, 300 );
+		$body  = $part( 'model', 'gpt-4o-mini-transcribe' ) . $part( 'language', 'he' ) . $part( 'response_format', 'json' ) . $part( 'prompt', $hint );
+		$body .= "--{$b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.{$ext[ $type ]}\"\r\nContent-Type: {$type}\r\n\r\n" . $audio . "\r\n--{$b}--\r\n";
+		$res   = wp_remote_post(
+			'https://api.openai.com/v1/audio/transcriptions',
+			array(
+				'timeout' => 30,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $key,
+					'Content-Type'  => 'multipart/form-data; boundary=' . $b,
+				),
+				'body'    => $body,
+			)
+		);
+		if ( is_wp_error( $res ) ) {
+			return new WP_Error( 'aisr_stt', 'transcription unavailable', array( 'status' => 502 ) );
+		}
+		$code = (int) wp_remote_retrieve_response_code( $res );
+		$data = json_decode( (string) wp_remote_retrieve_body( $res ), true );
+		if ( 200 !== $code || ! is_array( $data ) ) {
+			// The provider's message can name the key problem; keep it for the admin, never send it to the visitor.
+			update_option( 'aisr_stt_last_error', array( 'time' => time(), 'code' => $code, 'msg' => mb_substr( (string) ( $data['error']['message'] ?? '' ), 0, 200 ) ), false );
+			return new WP_Error( 'aisr_stt', 'transcription failed', array( 'status' => 502 ) );
+		}
+		$text = mb_substr( trim( sanitize_textarea_field( (string) ( $data['text'] ?? '' ) ) ), 0, 600 );
+		return rest_ensure_response( array( 'text' => $text ) );
+	}
+
 	public static function sheet( WP_REST_Request $req ) {
 		if ( self::rate_limited( 'sheet', 120, HOUR_IN_SECONDS ) ) {
 			return new WP_Error( 'aisr_rate', 'too many requests', array( 'status' => 429 ) );

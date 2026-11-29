@@ -53,6 +53,7 @@ class AISR_Settings {
 			// 'admins' = only logged-in shop managers see the chat (safe testing on a live site); 'all' = everyone.
 			'visibility'           => 'admins',
 			'api_key'              => '',
+			'stt_key'              => '',
 			// Persona.
 			'persona_name'         => 'נועה',
 			'persona_role'         => 'העוזרת הדיגיטלית',
@@ -164,6 +165,14 @@ class AISR_Settings {
 		return $out;
 	}
 
+	/** The transcription key (OpenAI) for voice messages: a wp-config constant wins over the stored option. */
+	public static function stt_key(): string {
+		if ( defined( 'AISR_OPENAI_API_KEY' ) && AISR_OPENAI_API_KEY ) {
+			return (string) AISR_OPENAI_API_KEY;
+		}
+		return (string) self::get( 'stt_key' );
+	}
+
 	/** The API key: a wp-config constant wins over the stored option. */
 	public static function api_key(): string {
 		if ( defined( 'AISR_ANTHROPIC_API_KEY' ) && AISR_ANTHROPIC_API_KEY ) {
@@ -249,7 +258,7 @@ class AISR_Settings {
 			wp_safe_redirect( add_query_arg( array( 'page' => 'aisr-settings', 'import_error' => 1 ), admin_url( 'admin.php' ) ) );
 			exit;
 		}
-		unset( $json['api_key'] );
+		unset( $json['api_key'], $json['stt_key'] );
 		$merged = array_merge( self::all(), $json );
 		// Checkbox semantics in sanitize(): a missing key means "off", so keep current values for booleans not in the preset.
 		update_option( self::OPTION, self::sanitize( $merged ), false );
@@ -261,7 +270,7 @@ class AISR_Settings {
 	/** Export without the API key. */
 	public static function export_json(): string {
 		$s = self::all();
-		unset( $s['api_key'] );
+		unset( $s['api_key'], $s['stt_key'] );
 		return (string) wp_json_encode( $s, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
 	}
 
@@ -350,6 +359,11 @@ class AISR_Settings {
 		$out['api_key'] = '' === $key ? $old['api_key'] : sanitize_text_field( $key );
 		if ( ! empty( $in['api_key_clear'] ) ) {
 			$out['api_key'] = '';
+		}
+		$stt            = trim( (string) ( $in['stt_key'] ?? '' ) );
+		$out['stt_key'] = '' === $stt ? (string) ( $old['stt_key'] ?? '' ) : sanitize_text_field( $stt );
+		if ( ! empty( $in['stt_key_clear'] ) ) {
+			$out['stt_key'] = '';
 		}
 
 		return $out;
@@ -499,7 +513,17 @@ class AISR_Settings {
 					self::field_check( 'ui_tiles', 'קטגוריות עם תמונות בפתיחה', 'ארבע קטגוריות. לחיצה מבקשת מהבוט להציג מוצרים מהקטגוריה.' );
 					self::field_text( 'welcome_cats', 'מזהי קטגוריות לפתיחה', 'מספרים מופרדים בפסיק, לפי הסדר. ריק = ארבע הקטגוריות הגדולות.' );
 					self::field_check( 'ui_searchbar', 'שורת "מה אתם מחפשים היום?" ליד הכפתור', 'במחשב בכל העמודים, בטלפון רק בעמוד הבית ובקטגוריות. לא בסל ובתשלום.' );
-					self::field_check( 'ui_voice', 'הקלטה קולית', 'כפתור מיקרופון. ההקלטה מתומללת על ידי הדפדפן (גוגל או אפל), ולא נשמרת אצלנו. מופיע רק בדפדפנים שתומכים.' );
+					self::field_check( 'ui_voice', 'הקלטה קולית', 'כפתור מיקרופון בצ\'אט. עם מפתח תמלול: ההקלטה נשלחת ל-OpenAI לתמלול, לא נשמרת אצלנו, ועובדת בכל טלפון. בלי מפתח: הדפדפן מתמלל (לא עובד באייפון, ושם הכפתור מוסתר).' );
+					$stt_old = (string) ( $s['stt_key'] ?? '' );
+					$stt_err = get_option( 'aisr_stt_last_error' );
+					?>
+					<tr><th scope="row"><label for="aisr_stt_key">מפתח תמלול (OpenAI)</label></th><td>
+						<input type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore class="regular-text" id="aisr_stt_key" name="aisr[stt_key]" value="">
+						<p class="description"><?php echo esc_html( self::stt_key() ? 'מפתח שמור (' . strlen( self::stt_key() ) . ' תווים' . ( str_starts_with( self::stt_key(), 'sk-' ) ? '' : ', לא נראה כמו מפתח של OpenAI' ) . '). השאירו ריק כדי לא לשנות.' : 'עדיין לא הוגדר מפתח. בלעדיו אין הקלטה באייפון.' ); ?> מפתח מ-platform.openai.com. אפשר גם <code>AISR_OPENAI_API_KEY</code> ב-wp-config.php. כ-1 אגורה לדקת הקלטה.</p>
+						<?php if ( is_array( $stt_err ) && ! empty( $stt_err['time'] ) && $stt_err['time'] > time() - WEEK_IN_SECONDS ) : ?><p class="description" style="color:#b32d2e">תקלה אחרונה בתמלול (<?php echo esc_html( wp_date( 'j.n H:i', (int) $stt_err['time'] ) ); ?>): <?php echo esc_html( (string) $stt_err['code'] . ' ' . (string) $stt_err['msg'] ); ?></p><?php endif; ?>
+						<?php if ( $stt_old ) : ?><label><input type="checkbox" name="aisr[stt_key_clear]" value="1"> מחיקת המפתח השמור</label><?php endif; ?>
+					</td></tr>
+					<?php
 					self::field_check( 'ui_rating', 'דירוג שיחה (לייק / דיסלייק)', 'מופיע אחרי התשובה השנייה. התוצאות בדשבורד.' );
 					?>
 				</table>
