@@ -28,6 +28,24 @@ class AISR_REST {
 		);
 		register_rest_route(
 			self::NS,
+			'/sheet',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'sheet' ),
+				'permission_callback' => array( __CLASS__, 'public_permission' ),
+			)
+		);
+		register_rest_route(
+			self::NS,
+			'/feedback',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'feedback' ),
+				'permission_callback' => array( __CLASS__, 'public_permission' ),
+			)
+		);
+		register_rest_route(
+			self::NS,
 			'/event',
 			array(
 				'methods'             => 'POST',
@@ -177,6 +195,61 @@ class AISR_REST {
 				'actions'         => $result['actions'],
 			)
 		);
+	}
+
+	/** The options sheet a product card opens (colors, sizes, option fields), to add to the cart from the chat. */
+	public static function sheet( WP_REST_Request $req ) {
+		if ( self::rate_limited( 'sheet', 120, HOUR_IN_SECONDS ) ) {
+			return new WP_Error( 'aisr_rate', 'too many requests', array( 'status' => 429 ) );
+		}
+		$p = wc_get_product( absint( $req->get_param( 'product_id' ) ) );
+		if ( $p && $p->is_type( 'variation' ) ) {
+			$p = wc_get_product( $p->get_parent_id() );
+		}
+		if ( ! $p || 'publish' !== $p->get_status() || 'hidden' === $p->get_catalog_visibility() && ! $p->is_visible() || AISR_Knowledge::is_workshop( $p->get_id() ) ) {
+			return new WP_Error( 'aisr_not_found', 'not found', array( 'status' => 404 ) );
+		}
+		$sheet = AISR_Knowledge::choice_sheet( $p );
+		unset( $sheet['unmatched'] );
+		$sheet['url'] = get_permalink( $p->get_id() );
+		return rest_ensure_response( $sheet );
+	}
+
+	/** A rating of the conversation, or a problem report from the chat menu. Kept for the dashboard. */
+	public static function feedback( WP_REST_Request $req ) {
+		$kind = sanitize_key( (string) $req->get_param( 'kind' ) );
+		if ( ! in_array( $kind, array( 'up', 'down', 'report' ), true ) ) {
+			return new WP_Error( 'aisr_type', 'bad kind', array( 'status' => 400 ) );
+		}
+		if ( self::rate_limited( 'feedback', 'report' === $kind ? 5 : 20, HOUR_IN_SECONDS ) ) {
+			return new WP_Error( 'aisr_rate', 'too many requests', array( 'status' => 429 ) );
+		}
+		$visitor = AISR_Privacy::visitor_hash( sanitize_text_field( (string) $req->get_param( 'visitor' ) ) );
+		$uuid    = sanitize_text_field( (string) $req->get_param( 'conversation_id' ) );
+		$conv    = $uuid ? AISR_DB::get_conversation( $uuid ) : null;
+		if ( $conv && $conv['visitor'] !== $visitor ) {
+			$uuid = ''; // Only the visitor's own conversation.
+		}
+		$text = mb_substr( sanitize_textarea_field( (string) $req->get_param( 'text' ) ), 0, 500 );
+		$url  = esc_url_raw( (string) $req->get_param( 'url' ) );
+		if ( $url && wp_parse_url( $url, PHP_URL_HOST ) !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
+			$url = '';
+		}
+		if ( 'report' === $kind && '' === trim( $text ) ) {
+			return new WP_Error( 'aisr_empty', 'empty report', array( 'status' => 400 ) );
+		}
+		$list = (array) get_option( 'aisr_feedback', array() );
+		// One rating per conversation: a second tap changes it.
+		if ( 'report' !== $kind && $uuid ) {
+			$list = array_values( array_filter( $list, static fn( $f ) => ! ( ( $f['conv'] ?? '' ) === $uuid && 'report' !== ( $f['kind'] ?? '' ) ) ) );
+		}
+		array_unshift( $list, array( 'kind' => $kind, 'text' => $text, 'conv' => $uuid, 'url' => $url, 't' => time() ) );
+		update_option( 'aisr_feedback', array_slice( $list, 0, 300 ), false );
+		if ( 'report' === $kind ) {
+			$to = AISR_Settings::get( 'handoff_email' ) ?: get_option( 'admin_email' );
+			wp_mail( $to, 'דיווח על תקלה מהצ\'אט באתר', $text . "\n\n" . ( $url ? 'עמוד: ' . $url . "\n" : '' ) . ( $uuid ? 'שיחה: ' . $uuid : '' ) );
+		}
+		return rest_ensure_response( array( 'ok' => true ) );
 	}
 
 	public static function event( WP_REST_Request $req ) {

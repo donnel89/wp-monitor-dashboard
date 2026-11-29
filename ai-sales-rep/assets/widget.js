@@ -124,6 +124,7 @@
 		var fd = new URLSearchParams();
 		fd.append('product_id', a.id); fd.append('quantity', a.qty || 1);
 		if (a.groups) fd.append('wapf_field_groups', a.groups);
+		Object.keys(a.attrs || {}).forEach(function (k) { if (a.attrs[k]) fd.append(k, a.attrs[k]); });
 		Object.keys(a.fields || {}).forEach(function (k) {
 			var v = a.fields[k];
 			if (Array.isArray(v)) v.forEach(function (x) { fd.append('wapf[field_' + k + '][]', x); });
@@ -181,7 +182,16 @@
 	who.appendChild(el('strong', null, C.persona.name));
 	who.appendChild(el('span', null, (C.persona.role || 'עוזר דיגיטלי') + ' · מבוסס AI'));
 	var close = el('button', 'aisr-close', '×'); close.type = 'button'; close.setAttribute('aria-label', 'סגירת הצ\'אט');
-	head.appendChild(avatar()); head.appendChild(who); head.appendChild(close);
+	var UI = C.ui || {}, W = C.welcome || {};
+	var menuBtn = el('button', 'aisr-hbtn'); menuBtn.type = 'button';
+	menuBtn.setAttribute('aria-label', 'תפריט'); menuBtn.setAttribute('aria-haspopup', 'true'); menuBtn.setAttribute('aria-expanded', 'false');
+	menuBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>';
+	var dockBtn = el('button', 'aisr-hbtn'); dockBtn.type = 'button'; dockBtn.setAttribute('aria-label', 'פתיחה כפאנל בצד המסך');
+	dockBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 5h16v14H4zM15 5v14"/></svg>';
+	head.appendChild(avatar()); head.appendChild(who); head.appendChild(menuBtn);
+	if (!isMobile) head.appendChild(dockBtn);
+	head.appendChild(close);
+	var menu = el('div', 'aisr-menu'); menu.hidden = true; menu.setAttribute('role', 'menu');
 	var log = el('div', 'aisr-log'); log.setAttribute('aria-live', 'polite');
 	var chips = el('div', 'aisr-chips');
 	var form = el('form', 'aisr-form');
@@ -208,6 +218,30 @@
 		img.src = url;
 	});
 	form.appendChild(attach); form.appendChild(fileIn);
+	// Speaking instead of typing: the browser turns speech into text (Chrome and Safari), then it is sent.
+	var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+	if (UI.voice && SR) {
+		var mic = el('button', 'aisr-attach aisr-mic'); mic.type = 'button'; mic.setAttribute('aria-label', 'הקלטה קולית');
+		mic.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2z"/></svg>';
+		var rec = null, heard = '';
+		mic.addEventListener('click', function () {
+			if (rec) { rec.stop(); return; }
+			if (busy) return;
+			try { rec = new SR(); } catch (e) { rec = null; return; }
+			var before = input.value.trim(); heard = '';
+			rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false;
+			rec.onresult = function (ev) { var t = ''; for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; heard = t; input.value = (before ? before + ' ' : '') + t; };
+			rec.onerror = function (ev) { if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { heard = ''; input.placeholder = 'אין גישה למיקרופון. אפשר להקליד'; } };
+			rec.onend = function () {
+				rec = null; mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false');
+				if (input.placeholder === 'דברו עכשיו…') input.placeholder = 'כתבו הודעה…';
+				if (heard.trim()) { track('clicked', { trigger: 'voice' }); sendMessage(input.value); }
+			};
+			mic.classList.add('on'); mic.setAttribute('aria-pressed', 'true'); input.placeholder = 'דברו עכשיו…';
+			try { rec.start(); } catch (e) { rec = null; mic.classList.remove('on'); input.placeholder = 'כתבו הודעה…'; }
+		});
+		form.appendChild(mic);
+	}
 	form.appendChild(input); form.appendChild(send);
 	var foot = el('div', 'aisr-foot');
 	if (C.privacyUrl) { var pl = el('a', null, 'פרטיות'); pl.href = C.privacyUrl; pl.target = '_blank'; pl.rel = 'noopener'; foot.appendChild(pl); }
@@ -216,9 +250,44 @@
 		if (C.creditUrl) { cr.href = C.creditUrl; cr.target = '_blank'; cr.rel = 'noopener'; }
 		foot.appendChild(cr);
 	}
-	panel.appendChild(head); panel.appendChild(log); panel.appendChild(chips); panel.appendChild(form); panel.appendChild(foot);
+	panel.appendChild(head); panel.appendChild(menu); panel.appendChild(log); panel.appendChild(chips); panel.appendChild(form); panel.appendChild(foot);
 
-	root.appendChild(panel); root.appendChild(peek); root.appendChild(launcher);
+	// "What are you looking for today?": a question box next to the button that opens the chat with the answer.
+	// Not for the control group (it is a nudge too), on phones only on the home and category pages.
+	var sbar = null, sbarOk = !!UI.searchbar && grp !== 'control' && (!isMobile || page.type === 'home' || page.type === 'category') && !get(SS, 'sbar_x', false), sbarReady = false;
+	if (sbarOk) {
+		sbar = el('form', 'aisr-sbar'); sbar.hidden = true;
+		if (W.promo && W.promo.text) {
+			var tag = el('button', 'aisr-sbar-tag'); tag.type = 'button';
+			tag.appendChild(el('small', null, 'מבצע')); tag.appendChild(el('span', null, W.promo.text));
+			tag.addEventListener('click', function () { promoGo(); });
+			sbar.appendChild(tag);
+		}
+		var sx = el('button', 'aisr-sbar-x', '×'); sx.type = 'button'; sx.setAttribute('aria-label', 'הסתרת שורת החיפוש');
+		var si = el('input', 'aisr-sbar-in'); si.type = 'text'; si.maxLength = 200; si.placeholder = 'מה אתם מחפשים היום?';
+		si.setAttribute('aria-label', 'שאלה ל' + C.persona.name); si.setAttribute('enterkeyhint', 'send');
+		var sg = el('button', 'aisr-sbar-go'); sg.type = 'submit'; sg.setAttribute('aria-label', 'שליחה'); sg.innerHTML = send.innerHTML;
+		var srow = el('div', 'aisr-sbar-row'); srow.appendChild(si); srow.appendChild(sg);
+		sbar.appendChild(sx); sbar.appendChild(srow);
+		sx.addEventListener('click', function () { set(SS, 'sbar_x', true); sbarOk = false; updateBar(); track('dismissed', { trigger: 'searchbar' }); });
+		sbar.addEventListener('submit', function (e) {
+			e.preventDefault();
+			var q = si.value.trim(); if (!q) { si.focus(); return; }
+			si.value = ''; track('clicked', { trigger: 'searchbar' });
+			openPanel(false); sendMessage(q);
+		});
+		setTimeout(function () { sbarReady = true; updateBar(); }, 2500);
+	}
+	function updateBar() { if (sbar) sbar.hidden = !sbarOk || !sbarReady || !panel.hidden || !peek.hidden || !!get(SS, 'muted', false); }
+	// The sale: a link when the store set one, otherwise the bot shows what is on sale.
+	function promoGo() {
+		track('clicked', { trigger: 'promo' });
+		if (W.promo.url) { location.href = W.promo.url; return; }
+		if (panel.hidden) openPanel(false);
+		sendMessage('הראו לי את המבצע: ' + W.promo.text);
+	}
+
+	root.appendChild(panel); root.appendChild(peek); if (sbar) root.appendChild(sbar); root.appendChild(launcher);
 	document.body.appendChild(root);
 
 	/* ---------- rendering ---------- */
@@ -276,6 +345,103 @@
 		body.appendChild(btn);
 		c.appendChild(body);
 		return c;
+	}
+	// A recommended product, as a card in a row the shopper swipes: photos, sale badge, add or choose options, similar items.
+	var isTouch = window.matchMedia('(hover: none)').matches;
+	function pcard(p) {
+		var c = el('div', 'aisr-pcard');
+		var media = el('div', 'aisr-pc-media'), strip = el('div', 'aisr-pc-strip');
+		strip.setAttribute('dir', 'ltr');
+		var imgs = (p.images && p.images.length ? p.images : [p.image]).slice(0, 4);
+		imgs.forEach(function (src) { var i = el('img'); i.src = src; i.alt = ''; i.loading = 'lazy'; strip.appendChild(i); });
+		media.appendChild(strip);
+		if (imgs.length > 1) {
+			var dots = el('div', 'aisr-pc-dots');
+			imgs.forEach(function (x, ix) { dots.appendChild(el('i', ix ? '' : 'on')); });
+			media.appendChild(dots);
+			strip.addEventListener('scroll', function () {
+				var ix = Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth));
+				[].forEach.call(dots.children, function (d, j) { d.className = j === ix ? 'on' : ''; });
+			}, { passive: true });
+		}
+		// A mouse cannot swipe: a click shows the next photo. On a phone a tap opens the product.
+		strip.addEventListener('click', function () {
+			if (isTouch || imgs.length < 2) { track('clicked', { trigger: 'card' }); location.href = p.url; return; }
+			var ix = Math.round(strip.scrollLeft / strip.clientWidth) + 1;
+			strip.scrollTo({ left: (ix >= imgs.length ? 0 : ix) * strip.clientWidth, behavior: 'smooth' });
+		});
+		if (p.pct) media.appendChild(el('span', 'aisr-pc-badge', p.pct + '% הנחה'));
+		c.appendChild(media);
+		var body = el('div', 'aisr-pc-body');
+		var name = el('a', 'aisr-pc-name', p.name); name.href = p.url;
+		name.addEventListener('click', function () { track('clicked', { trigger: 'card' }); });
+		body.appendChild(name);
+		var pr = el('div', 'aisr-pc-price');
+		if (p.now) {
+			pr.appendChild(el('span', 'aisr-pc-now', (p.from ? 'החל מ-' : '') + p.now));
+			if (p.was) pr.appendChild(el('s', 'aisr-pc-was', p.was));
+		} else pr.textContent = p.price;
+		body.appendChild(pr);
+		if (p.made_to_order) body.appendChild(el('div', 'aisr-card-note', 'בהזמנה מראש'));
+		if (holidayOn() && p.in_stock && !p.made_to_order && !p.workshop) body.appendChild(el('div', 'aisr-card-note', 'מגיע לפני ' + C.holiday.name + ' · בהזמנה עד ' + C.holiday.deadlineText));
+		var btn = el('button', 'aisr-btn aisr-pc-go'); btn.type = 'button';
+		if (p.simple && p.in_stock) {
+			btn.textContent = 'הוספה לסל';
+			btn.addEventListener('click', function () {
+				btn.disabled = true; btn.textContent = 'מוסיף…';
+				storeApi('/cart/add-item', { id: p.id, quantity: 1 }).then(function () {
+					btn.textContent = 'נוסף לסל ✓'; refreshMiniCart(); track('add_to_cart', { trigger: 'card' }); set(SS, 'added', true); setChips(['מה מתאים לזה?']);
+				}).catch(function () { btn.disabled = false; btn.textContent = 'לעמוד המוצר'; btn.onclick = function () { location.href = p.url; }; });
+			});
+		} else if (p.options || (p.in_stock && !p.workshop)) {
+			btn.textContent = 'בחירת אפשרויות';
+			btn.addEventListener('click', function () { openSheet(p, btn); });
+		} else {
+			btn.textContent = p.workshop ? 'לפרטי הסדנה' : 'לעמוד המוצר';
+			btn.addEventListener('click', function () { track('clicked', { trigger: 'card' }); location.href = p.url; });
+		}
+		body.appendChild(btn);
+		if (!p.workshop) {
+			var sim = el('button', 'aisr-pc-sim', 'פריטים דומים'); sim.type = 'button';
+			sim.addEventListener('click', function () { if (!busy) { track('clicked', { trigger: 'similar' }); sendMessage('תראו לי פריטים דומים ל' + p.name); } });
+			body.appendChild(sim);
+		}
+		c.appendChild(body);
+		return c;
+	}
+	function cardRow(list) {
+		var row = el('div', 'aisr-cards' + (list.length === 1 ? ' aisr-one' : ''));
+		list.forEach(function (p) { row.appendChild(pcard(p)); });
+		return row;
+	}
+	// Choosing options from a card: a sheet over the chat with the choices, quantity and add to cart.
+	var sheetOpen = false;
+	function openSheet(p, btn) {
+		if (sheetOpen) return;
+		btn.disabled = true;
+		track('clicked', { trigger: 'sheet' });
+		post('/sheet', { product_id: p.id }).then(function (s) {
+			btn.disabled = false;
+			if (!(s.attrs || []).length && !(s.fields || []).length) { location.href = p.url; return; }
+			showSheet(s, p);
+		}).catch(function () { btn.disabled = false; if (!busy) sendMessage('אני רוצה לבחור צבע ואפשרויות ל' + p.name); });
+	}
+	function showSheet(s, p) {
+		var back = el('div', 'aisr-sheet-back'), sh = el('div', 'aisr-sheet');
+		sh.setAttribute('role', 'dialog'); sh.setAttribute('aria-label', 'בחירת אפשרויות ל' + s.name);
+		var x = el('button', 'aisr-sheet-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'סגירה');
+		function done() { back.remove(); sheetOpen = false; }
+		x.addEventListener('click', done);
+		back.addEventListener('click', function (e) { if (e.target === back) done(); });
+		sh.appendChild(x);
+		sh.appendChild(picker(s, { cart: true, url: s.url || p.url, onAdded: function (summary) {
+			done();
+			var w = el('div', 'aisr-action');
+			w.appendChild(el('div', 'aisr-added', '✓ נוסף לסל: ' + s.name + (summary ? ' · ' + summary : '')));
+			if (C.cartUrl) { var g = el('a', 'aisr-btn', 'למעבר לתשלום'); g.href = C.cartUrl; w.appendChild(g); }
+			log.appendChild(w); scrollDown(); setChips(['מה מתאים לזה?']);
+		} }));
+		back.appendChild(sh); panel.appendChild(back); sheetOpen = true;
 	}
 	// Days from today (the shopper's clock) to the holiday's order-by date; cached pages may be a day old.
 	function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
@@ -337,7 +503,9 @@
 		return box;
 	}
 	// Choose color, size and option fields in the chat; the choice goes back to the bot as a message.
-	function picker(s) {
+	function picker(s, mode) {
+		mode = mode || {};
+		var qty = 1;
 		var wrap = el('div', 'aisr-action'), box = el('div', 'aisr-picker');
 		var top = el('div', 'aisr-pk-top'), im = el('img'); im.src = s.image; im.alt = ''; top.appendChild(im);
 		var tt = el('div', 'aisr-pk-title'); tt.appendChild(el('div', 'aisr-pk-name', s.name));
@@ -351,11 +519,16 @@
 		function avail(key, val) { return (s.variations || []).some(function (v) { var x = v.attrs[key]; return v.ok && (!x || x === val) && matches(v, key); }); }
 		function clean(l) { return String(l || '').replace(/[:*]/g, '').trim(); }
 		var rows = el('div', 'aisr-pk-rows'); box.appendChild(rows);
-		var go = el('button', 'aisr-btn aisr-pk-go', 'זה מה שאני רוצה'); go.type = 'button';
-		function opt(label, image, on, off, onClick) {
-			var b = el('button', 'aisr-pk-opt' + (on ? ' on' : '') + (off ? ' off' : '')); b.type = 'button';
+		var go = el('button', 'aisr-btn aisr-pk-go', mode.cart ? 'הוספה לסל' : 'זה מה שאני רוצה'); go.type = 'button';
+		// One option list whose variations cost differently: each option shows its price.
+		var single = (s.attrs || []).length === 1, prices = {};
+		if (single) (s.variations || []).forEach(function (v) { var x = v.attrs[s.attrs[0].key]; if (x && !prices[x]) prices[x] = v.price_text; });
+		var showPrices = single && Object.keys(prices).map(function (k) { return prices[k]; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).length > 1;
+		function opt(label, image, on, off, onClick, sub) {
+			var b = el('button', 'aisr-pk-opt' + (on ? ' on' : '') + (off ? ' off' : '') + (sub ? ' aisr-pk-has-sub' : '')); b.type = 'button';
 			if (image) { var i = el('img'); i.src = image; i.alt = ''; i.loading = 'lazy'; b.appendChild(i); }
 			b.appendChild(el('span', null, label));
+			if (sub) b.appendChild(el('small', 'aisr-pk-sub', sub));
 			if (off) b.setAttribute('aria-disabled', 'true');
 			b.setAttribute('aria-pressed', on ? 'true' : 'false');
 			b.addEventListener('click', function () { if (!off && !box.classList.contains('done')) onClick(); });
@@ -380,7 +553,7 @@
 				var r = el('div', 'aisr-pk-row'); r.appendChild(el('div', 'aisr-pk-label', clean(at.label)));
 				var os = el('div', 'aisr-pk-opts');
 				at.options.forEach(function (o) {
-					os.appendChild(opt(o.label, o.image, sel[at.key] === o.value, !avail(at.key, o.value), function () { sel[at.key] = o.value; render(); }));
+					os.appendChild(opt(o.label, o.image, sel[at.key] === o.value, !avail(at.key, o.value), function () { sel[at.key] = o.value; render(); }, showPrices ? prices[o.value] : ''));
 				});
 				r.appendChild(os); rows.appendChild(r);
 			});
@@ -412,14 +585,36 @@
 			});
 			check();
 		}
+		if (mode.cart) {
+			var qr = el('div', 'aisr-pk-row aisr-pk-qty'); qr.appendChild(el('div', 'aisr-pk-label', 'כמות'));
+			var minus = el('button', 'aisr-qty-b', '−'), qn = el('span', 'aisr-qty-n', '1'), plus = el('button', 'aisr-qty-b', '+');
+			minus.type = plus.type = 'button'; minus.setAttribute('aria-label', 'פחות'); plus.setAttribute('aria-label', 'עוד');
+			minus.addEventListener('click', function () { qty = Math.max(1, qty - 1); qn.textContent = qty; });
+			plus.addEventListener('click', function () { qty = Math.min(20, qty + 1); qn.textContent = qty; });
+			var qs = el('div', 'aisr-qty'); qs.appendChild(minus); qs.appendChild(qn); qs.appendChild(plus);
+			qr.appendChild(qs); box.appendChild(qr);
+		}
 		go.addEventListener('click', function () {
-			if (go.disabled || busy) return;
+			if (mode.cart && go.dataset.failed) { location.href = mode.url; return; }
+			if (go.disabled || (busy && !mode.cart)) return;
 			var parts = [];
 			(s.attrs || []).forEach(function (at) { var o = at.options.filter(function (x) { return x.value === sel[at.key]; })[0]; if (o) parts.push(clean(at.label) + ': ' + o.label); });
 			(s.fields || []).forEach(function (f) {
 				if (f.choices) { var labs = f.choices.filter(function (c) { return fsel[f.id].indexOf(c.value) > -1; }).map(function (c) { return c.label; }); if (labs.length) parts.push(clean(f.label) + ': ' + labs.join(', ')); }
 				else if (String(fsel[f.id]).trim()) parts.push(clean(f.label) + ': ' + String(fsel[f.id]).trim());
 			});
+			if (mode.cart) {
+				var v = variation(), fields = {};
+				Object.keys(fsel).forEach(function (k) { var val = fsel[k]; if (Array.isArray(val) ? val.length : String(val).trim()) fields[k] = val; });
+				go.disabled = true; go.textContent = 'מוסיף…';
+				wcAjaxAdd({ id: v ? v.id : s.id, qty: qty, groups: s.groups, fields: fields, attrs: sel }).then(function () {
+					refreshMiniCart(); track('add_to_cart', { trigger: 'sheet' }); set(SS, 'added', true);
+					mode.onAdded(parts.join(' · ') + (qty > 1 ? ' · ' + qty + ' יח׳' : ''));
+				}).catch(function () {
+					go.disabled = false; go.textContent = 'לא הצלחתי להוסיף. לעמוד המוצר'; go.dataset.failed = '1';
+				});
+				return;
+			}
 			box.classList.add('done'); go.disabled = true; go.textContent = 'נבחר ✓';
 			track('clicked', { trigger: 'picker' });
 			sendMessage('בחרתי ב' + s.name + ': ' + parts.join(' · '));
@@ -532,6 +727,131 @@
 		}
 		return wrap;
 	}
+	// The opening screen: the sale, category tiles, and questions about the product on this page.
+	function welcomeBlock(qs) {
+		var box = el('div', 'aisr-welcome'), any = false;
+		if (W.promo && W.promo.text) {
+			any = true;
+			var pb = el('div', 'aisr-promo'), pt = el('div', 'aisr-promo-text');
+			pt.appendChild(el('small', null, 'מבצע')); pt.appendChild(el('span', null, W.promo.text));
+			var pg = el('button', 'aisr-promo-go', 'הראו לי'); pg.type = 'button';
+			pg.addEventListener('click', promoGo);
+			pb.appendChild(pt); pb.appendChild(pg); box.appendChild(pb);
+		}
+		if ((W.tiles || []).length) {
+			any = true;
+			var tl = el('div', 'aisr-tiles');
+			W.tiles.forEach(function (t) {
+				var b = el('button', 'aisr-tile'); b.type = 'button';
+				var im = el('img'); im.src = t.image; im.alt = ''; im.loading = 'lazy'; b.appendChild(im);
+				b.appendChild(el('span', null, t.name));
+				b.addEventListener('click', function () { track('clicked', { trigger: 'tile' }); sendMessage('תראו לי ' + t.name); });
+				tl.appendChild(b);
+			});
+			box.appendChild(tl);
+		}
+		if (qs.length) {
+			any = true;
+			var ql = el('div', 'aisr-wq');
+			qs.forEach(function (q) {
+				var b = el('button', 'aisr-wq-b', q); b.type = 'button';
+				b.addEventListener('click', function () { track('clicked', { trigger: 'starter' }); sendMessage(q); });
+				ql.appendChild(b);
+			});
+			box.appendChild(ql);
+		}
+		return any ? box : null;
+	}
+	function greet() {
+		// Opened by the shopper: a short hello with the three things people come for most.
+		var o = (C.openers && (C.openers[page.workshop ? 'welcome_workshop' : (page.type === 'product' ? 'welcome_product' : 'welcome')] || C.openers[page.type === 'product' ? 'product_dwell' : (page.type === 'category' ? 'category' : 'home')])) || { text: 'היי, איך אפשר לעזור?', replies: [] };
+		bubble('bot', o.text, false);
+		var qs = page.workshop ? [] : (W.questions || []);
+		var wb = welcomeBlock(qs);
+		if (wb) log.appendChild(wb);
+		setChips(qs.length ? [] : o.replies); // On a product page its own questions replace the general buttons.
+		log.scrollTop = 0;
+	}
+	// After the second answer: was this conversation good? A thumbs down can say what was missing.
+	function feedback(kind, text) {
+		return post('/feedback', { kind: kind, text: text || '', conversation_id: convId, visitor: visitor, url: location.href });
+	}
+	function maybeRate() {
+		var turns = (get(SS, 'turns', 0) || 0) + 1; set(SS, 'turns', turns);
+		if (!UI.rating || turns < 2 || !convId || get(SS, 'rated', '') === convId) return;
+		set(SS, 'rated', convId);
+		var r = el('div', 'aisr-rate'); r.appendChild(el('span', null, 'מה דעתכם על השיחה?'));
+		var up = el('button', 'aisr-rate-b', '👍'), dn = el('button', 'aisr-rate-b', '👎'), x = el('button', 'aisr-rate-x', '×');
+		up.type = dn.type = x.type = 'button';
+		up.setAttribute('aria-label', 'השיחה עזרה'); dn.setAttribute('aria-label', 'השיחה לא עזרה'); x.setAttribute('aria-label', 'סגירה');
+		function thanks(t) { r.innerHTML = ''; r.appendChild(el('span', null, t)); }
+		up.addEventListener('click', function () { feedback('up').catch(function () {}); thanks('תודה! 🙂'); });
+		dn.addEventListener('click', function () {
+			feedback('down').catch(function () {});
+			r.innerHTML = '';
+			var f = el('form', 'aisr-rate-form'), t = el('input', 'aisr-pk-text'); t.type = 'text'; t.maxLength = 300; t.placeholder = 'מה היה חסר? (לא חובה)'; t.setAttribute('aria-label', 'מה היה חסר');
+			var b = el('button', 'aisr-btn', 'שליחה'); b.type = 'submit';
+			f.appendChild(t); f.appendChild(b); r.appendChild(f); scrollDown();
+			f.addEventListener('submit', function (e) { e.preventDefault(); if (t.value.trim()) feedback('down', t.value.trim()).catch(function () {}); thanks('תודה, זה עוזר לנו להשתפר.'); });
+		});
+		x.addEventListener('click', function () { r.remove(); });
+		r.appendChild(up); r.appendChild(dn); r.appendChild(x);
+		log.appendChild(r);
+	}
+	function reportForm() {
+		closeMenu();
+		var w = el('div', 'aisr-action'), f = el('form', 'aisr-phone');
+		f.appendChild(el('div', 'aisr-phone-title', 'מה לא עבד? הדיווח יגיע לצוות.'));
+		var t = el('textarea', 'aisr-pk-text'); t.rows = 3; t.maxLength = 500; t.setAttribute('aria-label', 'תיאור התקלה');
+		var b = el('button', 'aisr-btn aisr-pk-go', 'שליחה'); b.type = 'submit';
+		f.appendChild(t); f.appendChild(b); w.appendChild(f); log.appendChild(w); scrollDown(); t.focus();
+		f.addEventListener('submit', function (e) {
+			e.preventDefault(); if (!t.value.trim() || b.disabled) return;
+			b.disabled = true; b.textContent = 'שולח…';
+			feedback('report', t.value.trim()).then(function () {
+				f.innerHTML = ''; f.appendChild(el('div', 'aisr-phone-done', '✓ תודה, הדיווח הועבר לצוות.'));
+			}).catch(function () { b.disabled = false; b.textContent = 'לא נשלח. נסו שוב'; });
+		});
+	}
+	function newChat() {
+		closeMenu();
+		if (busy) return;
+		history = []; convId = ''; pendingOpener = null;
+		set(SS, 'hist', []); set(SS, 'conv', ''); set(SS, 'turns', 0);
+		log.innerHTML = ''; greet();
+		track('clicked', { trigger: 'new_chat' });
+	}
+	function toggleA11y(k) { root.classList.toggle('aisr-' + k); set(SS, 'a11y_' + k, root.classList.contains('aisr-' + k)); buildMenu(); }
+	['big', 'contrast'].forEach(function (k) { if (get(SS, 'a11y_' + k, false)) root.classList.add('aisr-' + k); });
+	function buildMenu() {
+		menu.innerHTML = '';
+		function item(label, fn, on) {
+			var b = el('button', 'aisr-mi', label); b.type = 'button';
+			b.setAttribute('role', on === undefined ? 'menuitem' : 'menuitemcheckbox');
+			if (on !== undefined) b.setAttribute('aria-checked', on ? 'true' : 'false');
+			b.addEventListener('click', fn); menu.appendChild(b);
+		}
+		item('שיחה חדשה', newChat);
+		var muted = !!get(SS, 'muted', false);
+		item('בלי הודעות קופצות בביקור הזה', function () { set(SS, 'muted', !muted); if (!muted) hidePeek(false); updateBar(); closeMenu(); }, muted);
+		if (UI.report !== false) item('דיווח על תקלה בצ\'אט', reportForm);
+		menu.appendChild(el('div', 'aisr-mh', 'נגישות'));
+		item('טקסט גדול', function () { toggleA11y('big'); }, root.classList.contains('aisr-big'));
+		item('ניגודיות גבוהה', function () { toggleA11y('contrast'); }, root.classList.contains('aisr-contrast'));
+	}
+	function openMenu() { buildMenu(); menu.hidden = false; menuBtn.setAttribute('aria-expanded', 'true'); var f = menu.querySelector('button'); if (f) f.focus(); }
+	function closeMenu() { if (menu.hidden) return; menu.hidden = true; menuBtn.setAttribute('aria-expanded', 'false'); }
+	menuBtn.addEventListener('click', function (e) { e.stopPropagation(); if (menu.hidden) openMenu(); else closeMenu(); });
+	panel.addEventListener('click', function (e) { if (!menu.hidden && !menu.contains(e.target) && !menuBtn.contains(e.target)) closeMenu(); });
+	// Side panel on a computer: the chat runs the full height of the screen, also on the next pages of the visit.
+	function setDock(on) {
+		root.classList.toggle('aisr-docked', on); set(SS, 'docked', on);
+		dockBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+		dockBtn.setAttribute('aria-label', on ? 'חזרה לחלון רגיל' : 'פתיחה כפאנל בצד המסך');
+	}
+	dockBtn.addEventListener('click', function () { setDock(!root.classList.contains('aisr-docked')); scrollDown(); });
+	if (!isMobile && get(SS, 'docked', false)) setDock(true);
+
 	function renderHistory() {
 		log.innerHTML = '';
 		history.forEach(function (m) { bubble(m.r, m.t, false); });
@@ -544,6 +864,7 @@
 		text = String(text || '').trim();
 		if (!text || busy) return;
 		busy = true; setChips([]); input.value = '';
+		var wb = log.querySelector('.aisr-welcome'); if (wb) wb.remove();
 		// Keep the opening message in the visit history, so the chat reads the same on the next page.
 		if (!history.length) {
 			var first = log.querySelector('.aisr-bot');
@@ -571,13 +892,14 @@
 			return seq.then(function () {
 				if (t.parentNode) t.remove();
 				if (!(res.bubbles || []).length) { (res.actions || []).forEach(function (a) { if (a.type === 'reviews') log.appendChild(action(a)); }); }
-				(res.cards || []).forEach(function (p) { log.appendChild(card(p)); });
+				if ((res.cards || []).length) log.appendChild(cardRow(res.cards));
 				// One WhatsApp button at a time: when the reply already offers one, the save link is left out.
 				var hasWa = (res.actions || []).some(function (a) { return a.type === 'whatsapp'; });
 				var shop = (res.cards || []).filter(function (p) { return !p.workshop; });
 				var sw = shop.length && !hasWa ? saveWa(shop) : null; if (sw) log.appendChild(sw);
 				(res.actions || []).forEach(function (a) { if (a.type !== 'reviews') log.appendChild(action(a)); });
 				setChips(res.replies);
+				maybeRate();
 				scrollDown();
 			});
 		}).catch(function () {
@@ -593,6 +915,29 @@
 		panel.hidden = false; root.classList.add('aisr-open');
 		dot.hidden = true;
 
+		renderHistory();
+		if (pendingOpener && history.length) {
+			bubble('bot', pendingOpener.text, true); // A new proactive message joins the existing conversation.
+			setChips(pendingOpener.replies);
+		} else if (pendingOpener && !history.length) {
+			bubble('bot', pendingOpener.text, false);
+			setChips(pendingOpener.replies);
+		} else if (!history.length) {
+			greet();
+		}
+		if (!isMobile && !auto) input.focus(); // Opened by itself: do not take the keyboard from the page.
+		if (!auto) track('opened', { trigger: pendingOpener ? pendingOpener.trigger : 'manual' });
+		fitViewport(); updateBar();
+	}
+	function closePanel() { closeMenu(); panel.hidden = true; root.classList.remove('aisr-open'); updateBar(); }
+	launcher.addEventListener('click', function () { panel.hidden ? openPanel(false) : closePanel(); });
+	close.addEventListener('click', closePanel);
+	document.addEventListener('keydown', function (e) {
+		if (e.key !== 'Escape' || panel.hidden) return;
+		if (!menu.hidden) { closeMenu(); menuBtn.focus(); return; }
+		var sb = panel.querySelector('.aisr-sheet-back'); if (sb) { sb.remove(); sheetOpen = false; return; }
+		closePanel();
+	});
 	/* ---------- stay above sticky bottom bars (e.g. a floating add-to-cart bar on phones) ---------- */
 	var baseBottom = C.bottomOffset || 20;
 	function liftAboveBars() {
@@ -618,26 +963,7 @@
 	window.addEventListener('scroll', scheduleLift, { passive: true });
 	window.addEventListener('resize', scheduleLift);
 	setTimeout(liftAboveBars, 800);
-		renderHistory();
-		if (pendingOpener && history.length) {
-			bubble('bot', pendingOpener.text, true); // A new proactive message joins the existing conversation.
-			setChips(pendingOpener.replies);
-		} else if (pendingOpener && !history.length) {
-			bubble('bot', pendingOpener.text, false);
-			setChips(pendingOpener.replies);
-		} else if (!history.length) {
-			// Opened by the shopper: a short hello with the three things people come for most.
-			var o = (C.openers && (C.openers[page.workshop ? 'welcome_workshop' : (page.type === 'product' ? 'welcome_product' : 'welcome')] || C.openers[page.type === 'product' ? 'product_dwell' : (page.type === 'category' ? 'category' : 'home')])) || { text: 'היי, איך אפשר לעזור?', replies: [] };
-			bubble('bot', o.text, false); setChips(o.replies);
-		}
-		if (!isMobile && !auto) input.focus(); // Opened by itself: do not take the keyboard from the page.
-		if (!auto) track('opened', { trigger: pendingOpener ? pendingOpener.trigger : 'manual' });
-		fitViewport();
-	}
-	function closePanel() { panel.hidden = true; root.classList.remove('aisr-open'); }
-	launcher.addEventListener('click', function () { panel.hidden ? openPanel(false) : closePanel(); });
-	close.addEventListener('click', closePanel);
-	document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !panel.hidden) closePanel(); });
+
 	peekText.addEventListener('click', function () { openPanel(true); });
 
 	// Keep the last message visible above the phone keyboard.
@@ -654,6 +980,7 @@
 	var fired = false;
 	var CHECKOUT_TRIGGERS = ['checkout_help', 'shipping_cost', 'cart_made', 'rage_click'];
 	function proactiveAllowed(trigger) {
+		if (get(SS, 'muted', false)) return false;
 		var on = page.type === 'checkout' ? (C.checkoutProactive && CHECKOUT_TRIGGERS.indexOf(trigger) !== -1) : C.proactive;
 		if (C.proactiveMode === 'all') {
 			// Every trigger may speak: once per page load each, with a pause between messages, never over an open chat.
@@ -725,7 +1052,7 @@
 	function showPeek(text, trigger, urgent) {
 		if (!panel.hidden) return;
 		peekText.innerHTML = '<span class="aisr-typing aisr-inline"><i></i><i></i><i></i></span>';
-		peek.hidden = false; root.classList.add('aisr-peeking');
+		peek.hidden = false; root.classList.add('aisr-peeking'); updateBar();
 		setTimeout(function () {
 			var latest = pendingOpener || { text: text, trigger: trigger }; // A stronger trigger may have replaced it meanwhile.
 			peekText.textContent = latest.text;
@@ -735,7 +1062,7 @@
 	}
 	function hidePeek(dismissed) {
 		if (peek.hidden) return;
-		peek.hidden = true; root.classList.remove('aisr-peeking');
+		peek.hidden = true; root.classList.remove('aisr-peeking'); updateBar();
 		if (dismissed) { lastShownAt = Date.now(); set(SS, 'dismissed', true); track('dismissed', { trigger: pendingOpener ? pendingOpener.trigger : '' }); pendingOpener = null; dot.hidden = true; }
 	}
 	peekClose.addEventListener('click', function (e) { e.stopPropagation(); hidePeek(true); });

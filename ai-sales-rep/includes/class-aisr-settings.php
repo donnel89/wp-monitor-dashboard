@@ -125,6 +125,14 @@ class AISR_Settings {
 			'fresh_visits'         => 0,
 			'credit_text'          => '',
 			'credit_url'           => '',
+			// Opening screen and chat tools.
+			'promo_text'           => '',
+			'promo_link'           => '',
+			'welcome_cats'         => '',
+			'ui_tiles'             => 1,
+			'ui_searchbar'         => 1,
+			'ui_voice'             => 1,
+			'ui_rating'            => 1,
 		);
 	}
 
@@ -275,14 +283,14 @@ class AISR_Settings {
 		$old = self::all();
 		$out = array();
 
-		$text = array( 'holiday_name', 'brand_story', 'google_rating', 'google_count', 'google_url', 'opener_copy', 'persona_name', 'persona_role', 'business_name', 'business_address', 'business_years', 'business_phone', 'shipping_summary', 'returns_summary', 'warranty_summary', 'payment_summary', 'handoff_whatsapp', 'credit_text', 'hours_start', 'hours_end', 'hours_friday_end' );
+		$text = array( 'holiday_name', 'brand_story', 'google_rating', 'google_count', 'google_url', 'opener_copy', 'persona_name', 'persona_role', 'business_name', 'business_address', 'business_years', 'business_phone', 'shipping_summary', 'returns_summary', 'warranty_summary', 'payment_summary', 'handoff_whatsapp', 'credit_text', 'hours_start', 'hours_end', 'hours_friday_end', 'promo_text', 'welcome_cats' );
 		foreach ( $text as $k ) {
 			$out[ $k ] = sanitize_text_field( $in[ $k ] ?? '' );
 		}
 		foreach ( array( 'advantages', 'knowledge_extra', 'diagnostic_questions', 'occasions' ) as $k ) {
 			$out[ $k ] = sanitize_textarea_field( $in[ $k ] ?? '' );
 		}
-		foreach ( array( 'avatar_url', 'credit_url', 'privacy_url' ) as $k ) {
+		foreach ( array( 'avatar_url', 'credit_url', 'privacy_url', 'promo_link' ) as $k ) {
 			$out[ $k ] = esc_url_raw( $in[ $k ] ?? '' );
 		}
 		$out['handoff_email'] = sanitize_email( $in['handoff_email'] ?? '' );
@@ -303,7 +311,7 @@ class AISR_Settings {
 			$out[ $k ] = in_array( $v, $allowed, true ) ? $v : $d[ $k ];
 		}
 
-		foreach ( array( 'enabled', 'coupon_enabled', 'price_match', 'show_credit', 'fresh_visits' ) as $k ) {
+		foreach ( array( 'enabled', 'coupon_enabled', 'price_match', 'show_credit', 'fresh_visits', 'ui_tiles', 'ui_searchbar', 'ui_voice', 'ui_rating' ) as $k ) {
 			$out[ $k ] = empty( $in[ $k ] ) ? 0 : 1;
 		}
 
@@ -480,6 +488,19 @@ class AISR_Settings {
 					self::field_text( 'brand_color', 'צבע מותג', '', 'color' );
 					self::field_select( 'position', 'מיקום האייקון', array( 'left' => 'שמאל', 'right' => 'ימין' ), 'בחרו צד שלא מתנגש עם כפתור הוואטסאפ של האתר.' );
 					self::field_text( 'bottom_offset', 'מרחק מתחתית המסך (px)', 'הגדילו אם יש כפתור "הוסף לסל" צף בתחתית.', 'number' );
+					?>
+				</table>
+
+				<h2>מסך פתיחה וכלים בצ'אט</h2>
+				<table class="form-table" role="presentation">
+					<?php
+					self::field_text( 'promo_text', 'מבצע בראש הצ\'אט', 'למשל "סדנאות זוגיות ב-10% הנחה". מוצג בפתיחת הצ\'אט ומעל שורת החיפוש. ריק = בלי באנר.' );
+					self::field_text( 'promo_link', 'קישור למבצע', 'לאן "הראו לי" מוביל. ריק = הבוט מציג את המבצע בשיחה.', 'url' );
+					self::field_check( 'ui_tiles', 'קטגוריות עם תמונות בפתיחה', 'ארבע קטגוריות. לחיצה מבקשת מהבוט להציג מוצרים מהקטגוריה.' );
+					self::field_text( 'welcome_cats', 'מזהי קטגוריות לפתיחה', 'מספרים מופרדים בפסיק, לפי הסדר. ריק = ארבע הקטגוריות הגדולות.' );
+					self::field_check( 'ui_searchbar', 'שורת "מה אתם מחפשים היום?" ליד הכפתור', 'במחשב בכל העמודים, בטלפון רק בעמוד הבית ובקטגוריות. לא בסל ובתשלום.' );
+					self::field_check( 'ui_voice', 'הקלטה קולית', 'כפתור מיקרופון. ההקלטה מתומללת על ידי הדפדפן (גוגל או אפל), ולא נשמרת אצלנו. מופיע רק בדפדפנים שתומכים.' );
+					self::field_check( 'ui_rating', 'דירוג שיחה (לייק / דיסלייק)', 'מופיע אחרי התשובה השנייה. התוצאות בדשבורד.' );
 					?>
 				</table>
 

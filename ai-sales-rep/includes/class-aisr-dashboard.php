@@ -328,6 +328,29 @@ class AISR_Dashboard {
 				</tbody>
 			</table>
 
+			<h2>דירוג שיחות ודיווחים על תקלות (30 ימים)</h2>
+			<?php
+			$aisr_fb  = array_filter( (array) get_option( 'aisr_feedback', array() ), static fn( $f ) => ( $f['t'] ?? 0 ) >= time() - 30 * DAY_IN_SECONDS );
+			$aisr_up  = count( array_filter( $aisr_fb, static fn( $f ) => 'up' === $f['kind'] ) );
+			$aisr_dn  = count( array_filter( $aisr_fb, static fn( $f ) => 'down' === $f['kind'] ) );
+			$aisr_txt = array_slice( array_filter( $aisr_fb, static fn( $f ) => '' !== (string) ( $f['text'] ?? '' ) ), 0, 15 );
+			?>
+			<p><strong>👍 <?php echo (int) $aisr_up; ?></strong> &nbsp; <strong>👎 <?php echo (int) $aisr_dn; ?></strong><?php echo $aisr_up + $aisr_dn ? ' &nbsp; (' . esc_html( round( 100 * $aisr_up / ( $aisr_up + $aisr_dn ) ) ) . '% מרוצים)' : ''; ?></p>
+			<table class="widefat striped">
+				<thead><tr><th>תאריך</th><th>סוג</th><th>מה נכתב</th><th>עמוד</th></tr></thead>
+				<tbody>
+				<?php foreach ( $aisr_txt as $f ) : ?>
+					<tr>
+						<td><?php echo esc_html( wp_date( 'd/m/Y H:i', (int) $f['t'] ) ); ?></td>
+						<td><?php echo esc_html( 'report' === $f['kind'] ? 'דיווח על תקלה' : ( 'down' === $f['kind'] ? '👎 מה היה חסר' : '👍' ) ); ?></td>
+						<td><?php echo esc_html( $f['text'] ); ?></td>
+						<td><?php echo $f['url'] ? '<a href="' . esc_url( $f['url'] ) . '" target="_blank" rel="noopener">פתיחה</a>' : ''; ?></td>
+					</tr>
+				<?php endforeach; ?>
+				<?php if ( ! $aisr_txt ) : ?><tr><td colspan="4">אין עדיין.</td></tr><?php endif; ?>
+				</tbody>
+			</table>
+
 			<h2>חיפושים באתר שלא מצאו כלום</h2>
 			<p class="description">מה גולשים חיפשו ולא מצאו. אפשר להוסיף מוצר, מילת חיפוש בתיאור, או הפניה.</p>
 			<?php $aisr_fs = (array) get_option( 'aisr_failed_searches', array() ); uasort( $aisr_fs, static fn( $a, $b ) => $b['n'] <=> $a['n'] ); ?>

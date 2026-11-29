@@ -84,6 +84,13 @@ class AISR_Knowledge {
 			$lines[] = $s['diagnostic_questions'];
 		}
 
+		if ( '' !== trim( (string) ( $s['promo_text'] ?? '' ) ) ) {
+			$lines[] = '';
+			$lines[] = '# Current sale (shown as a banner at the top of the chat)';
+			$lines[] = $s['promo_text'] . ( $s['promo_link'] ? ' — ' . urldecode( $s['promo_link'] ) : '' );
+			$lines[] = 'When the shopper taps "show me" on it, search the products it covers and show them with show_products.';
+		}
+
 		if ( '' !== trim( $s['knowledge_extra'] ) ) {
 			$lines[] = '';
 			$lines[] = '# Additional facts and corrections from the store owner (these override anything above)';
@@ -681,7 +688,60 @@ class AISR_Knowledge {
 			'simple'      => self::quick_addable( $p ), // false -> the card opens the product page to choose options.
 			'rating'      => (float) $p->get_average_rating(),
 			'workshop'    => self::is_workshop( $p->get_id() ),
-		);
+		) + self::card_extras( $p, $img ?: wc_placeholder_img_src() );
+	}
+
+	/** Money as plain text ("₪ 107.94"), the store's own format without HTML. */
+	public static function money( float $v ): string {
+		return trim( html_entity_decode( wp_strip_all_tags( wc_price( $v ) ), ENT_QUOTES, 'UTF-8' ) );
+	}
+
+	/**
+	 * What a product card shows besides the name: up to 4 photos to page through, the sale badge
+	 * (the largest real discount), the price before the sale, and "from" when options change the price.
+	 */
+	public static function card_extras( WC_Product $p, string $main ): array {
+		$images = array( $main );
+		foreach ( array_slice( $p->get_gallery_image_ids(), 0, 3 ) as $gid ) {
+			$u = wp_get_attachment_image_url( $gid, 'woocommerce_thumbnail' );
+			if ( $u && ! in_array( $u, $images, true ) ) {
+				$images[] = $u;
+			}
+		}
+		$out = array( 'images' => $images, 'pct' => 0, 'now' => '', 'was' => '', 'from' => false, 'options' => false );
+		if ( $p->is_type( 'variable' ) ) {
+			$prices = $p->get_variation_prices( true );
+			$pct    = 0;
+			foreach ( (array) ( $prices['price'] ?? array() ) as $vid => $now ) {
+				$reg = (float) ( $prices['regular_price'][ $vid ] ?? 0 );
+				if ( $reg > 0 && (float) $now < $reg ) {
+					$pct = max( $pct, (int) round( ( 1 - (float) $now / $reg ) * 100 ) );
+				}
+			}
+			$min = (float) $p->get_variation_price( 'min', true );
+			$max = (float) $p->get_variation_price( 'max', true );
+			$out['pct']  = $pct;
+			$out['now']  = $min > 0 ? self::money( $min ) : '';
+			$out['from'] = $max > $min;
+			$regmin      = (float) $p->get_variation_regular_price( 'min', true );
+			if ( ! $out['from'] && $regmin > $min ) {
+				$out['was'] = self::money( $regmin );
+			}
+		} else {
+			$now = (float) wc_get_price_to_display( $p );
+			$reg = (float) wc_get_price_to_display( $p, array( 'price' => $p->get_regular_price() ) );
+			$out['now'] = $now > 0 ? self::money( $now ) : '';
+			if ( $p->is_on_sale() && $reg > $now && $now > 0 ) {
+				$out['was'] = self::money( $reg );
+				$out['pct'] = (int) round( ( 1 - $now / $reg ) * 100 );
+			}
+		}
+		// Options the shopper picks in the chat's sheet: colors, sizes or option fields.
+		$out['options'] = $p->is_in_stock() && $p->is_purchasable() && ! self::is_workshop( $p->get_id() ) && ! self::quick_addable( $p ) && ( $p->is_type( 'variable' ) || $p->is_type( 'simple' ) );
+		if ( $out['pct'] < 5 ) {
+			$out['pct'] = 0; // A rounding cent is not a sale.
+		}
+		return $out;
 	}
 
 	/** Compact product facts for the model. */

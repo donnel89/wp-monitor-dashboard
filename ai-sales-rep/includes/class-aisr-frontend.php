@@ -324,7 +324,110 @@ class AISR_Frontend {
 				'creditUrl'     => $s['credit_url'],
 				'openers'       => self::rendered_openers( $page ),
 				'productName'   => $page['product_id'] ? get_the_title( $page['product_id'] ) : '',
+				'welcome'       => self::welcome( $s, $page ),
+				'ui'            => array(
+					'searchbar' => ! empty( $s['ui_searchbar'] ) && ! in_array( $page['type'], array( 'cart', 'checkout' ), true ),
+					'voice'     => ! empty( $s['ui_voice'] ),
+					'rating'    => ! empty( $s['ui_rating'] ),
+					'report'    => true,
+				),
 			)
 		);
+	}
+
+	/**
+	 * The opening screen when a shopper opens the chat: the current sale, category tiles with photos,
+	 * and on a product page three questions about that product (the ones shoppers really asked first).
+	 */
+	public static function welcome( array $s, array $page ): array {
+		$out = array( 'promo' => null, 'tiles' => array(), 'questions' => array() );
+		if ( '' !== trim( (string) $s['promo_text'] ) ) {
+			$out['promo'] = array( 'text' => $s['promo_text'], 'url' => $s['promo_link'] );
+		}
+		if ( ! empty( $s['ui_tiles'] ) && ! $page['workshop'] ) {
+			$out['tiles'] = self::tiles( (string) $s['welcome_cats'] );
+		}
+		if ( $page['product_id'] && ( $p = wc_get_product( $page['product_id'] ) ) ) {
+			$out['questions'] = self::product_questions( $p );
+		}
+		return $out;
+	}
+
+	/** Four categories with a photo: the ones set in settings, or the biggest. Cached for 12 hours. */
+	public static function tiles( string $ids ): array {
+		$key   = 'aisr_tiles_' . md5( $ids );
+		$cache = get_transient( $key );
+		if ( is_array( $cache ) ) {
+			return $cache;
+		}
+		$want = array_filter( array_map( 'absint', preg_split( '/[\s,]+/', $ids ) ) );
+		$args = array( 'taxonomy' => 'product_cat', 'hide_empty' => true, 'exclude' => array( (int) get_option( 'default_product_cat' ) ) );
+		$args = $want ? $args + array( 'include' => $want, 'orderby' => 'include' ) : $args + array( 'orderby' => 'count', 'order' => 'DESC', 'number' => 20 );
+		$terms = get_terms( $args );
+		$out   = array();
+		foreach ( is_array( $terms ) ? $terms : array() as $t ) {
+			$img = wp_get_attachment_image_url( (int) get_term_meta( $t->term_id, 'thumbnail_id', true ), 'woocommerce_thumbnail' );
+			if ( ! $img ) { // No category photo: the photo of its best seller.
+				$top = wc_get_products( array( 'status' => 'publish', 'limit' => 1, 'orderby' => 'popularity', 'category' => array( $t->slug ), 'return' => 'objects' ) );
+				$img = $top ? wp_get_attachment_image_url( $top[0]->get_image_id(), 'woocommerce_thumbnail' ) : '';
+			}
+			if ( $img ) {
+				$out[] = array( 'name' => html_entity_decode( $t->name, ENT_QUOTES, 'UTF-8' ), 'image' => $img, 'url' => (string) get_term_link( $t ) );
+			}
+			if ( count( $out ) >= 4 ) {
+				break;
+			}
+		}
+		set_transient( $key, $out, 12 * HOUR_IN_SECONDS );
+		return $out;
+	}
+
+	/**
+	 * Three short questions about this product. First what shoppers really asked about it (topics counted
+	 * in conversations, answers the owner saved), then what its options and category suggest.
+	 */
+	public static function product_questions( WC_Product $p ): array {
+		$words = preg_split( '/\s+/u', trim( $p->get_name() ) );
+		$short = implode( ' ', array_slice( $words, 0, 3 ) );
+		$by    = array(
+			'size'     => 'מה המידות של ' . $short . '?',
+			'dishwash' => 'אפשר במדיח ובמיקרוגל?',
+			'delivery' => 'מתי זה יגיע אליי?',
+			'name'     => 'אפשר להוסיף כיתוב אישי?',
+			'gift'     => 'יש אריזת מתנה?',
+			'color'    => 'באילו צבעים זה קיים?',
+			'returns'  => 'אפשר להחליף אם לא מתאים?',
+		);
+		$q      = array();
+		$counts = array_filter( (array) get_post_meta( $p->get_id(), '_aisr_topics', true ) );
+		arsort( $counts );
+		foreach ( array_keys( $counts ) as $k ) {
+			if ( isset( $by[ $k ] ) ) {
+				$q[] = $by[ $k ];
+			}
+		}
+		foreach ( AISR_Learning::for_product( $p->get_id() ) as $e ) {
+			$t = trim( (string) $e['q'] );
+			if ( '' !== $t && mb_strlen( $t ) <= 60 ) {
+				$q[] = rtrim( $t, '?' ) . '?';
+			}
+		}
+		$labels = '';
+		foreach ( $p->get_attributes() as $key => $attr ) {
+			$labels .= ' ' . urldecode( ( $attr instanceof WC_Product_Attribute ? wc_attribute_label( $attr->get_name(), $p ) : '' ) . ' ' . $key );
+		}
+		if ( preg_match( '/צבע|גוון|color|colour/ui', $labels ) ) {
+			$q[] = $by['color'];
+		}
+		if ( preg_match( '/מידה|מידות|גודל|size/ui', $labels ) ) {
+			$q[] = 'איזו מידה מתאימה לי?';
+		}
+		$cats = implode( ' ', wp_list_pluck( get_the_terms( $p->get_id(), 'product_cat' ) ?: array(), 'name' ) );
+		if ( preg_match( '/קרמיק|ספל|כוס|צלחת|קער|כלי|ceramic|mug|plate|bowl/ui', $cats . ' ' . $p->get_name() ) ) {
+			$q[] = $by['dishwash'];
+		}
+		$q[] = 'למי זה מתאים כמתנה?';
+		$q[] = $by['delivery'];
+		return array_slice( array_values( array_unique( $q ) ), 0, 3 );
 	}
 }
