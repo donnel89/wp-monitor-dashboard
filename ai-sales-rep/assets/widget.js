@@ -223,22 +223,28 @@
 	if (UI.voice && SR) {
 		var mic = el('button', 'aisr-attach aisr-mic'); mic.type = 'button'; mic.setAttribute('aria-label', 'הקלטה קולית');
 		mic.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2z"/></svg>';
-		var rec = null, heard = '';
+		var rec = null, heard = '', micFailed = false;
+		// iPhone/iPad: speech recognition in the page works only in Safari with Siri on, and never in Chrome, Facebook or
+		// Instagram there. The keyboard's own dictation key works everywhere, so on iOS the button opens the keyboard
+		// (focus must happen inside the tap, or iOS will not raise it) and points at that key.
+		var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+		var dictate = function () { input.placeholder = 'הקישו על המיקרופון במקלדת'; input.focus(); };
 		mic.addEventListener('click', function () {
 			if (rec) { rec.stop(); return; }
 			if (busy) return;
-			try { rec = new SR(); } catch (e) { rec = null; return; }
+			if (ios || micFailed) { dictate(); return; }
+			try { rec = new SR(); } catch (e) { rec = null; dictate(); return; }
 			var before = input.value.trim(); heard = '';
 			rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false;
 			rec.onresult = function (ev) { var t = ''; for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; heard = t; input.value = (before ? before + ' ' : '') + t; };
-			rec.onerror = function (ev) { if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { heard = ''; input.placeholder = 'אין גישה למיקרופון. אפשר להקליד'; } };
+			rec.onerror = function (ev) { if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture' || ev.error === 'network') { heard = ''; micFailed = true; input.placeholder = 'אין גישה למיקרופון. אפשר להקליד'; } };
 			rec.onend = function () {
 				rec = null; mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false');
 				if (input.placeholder === 'דברו עכשיו…') input.placeholder = 'כתבו הודעה…';
 				if (heard.trim()) { track('clicked', { trigger: 'voice' }); sendMessage(input.value); }
 			};
 			mic.classList.add('on'); mic.setAttribute('aria-pressed', 'true'); input.placeholder = 'דברו עכשיו…';
-			try { rec.start(); } catch (e) { rec = null; mic.classList.remove('on'); input.placeholder = 'כתבו הודעה…'; }
+			try { rec.start(); } catch (e) { rec = null; mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false'); dictate(); }
 		});
 		form.appendChild(mic);
 	}
