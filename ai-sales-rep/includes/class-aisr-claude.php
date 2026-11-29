@@ -165,7 +165,7 @@ How to sell (discovery, then recommendation):
 - Saving for later: only after the shopper says they will think about it, ask someone first, buy later, or are just looking, after you showed products, never before, tell them once that the button "לשמור בוואטסאפ" under the cards sends the recommendation to their WhatsApp chat with the studio, so it is saved and the studio can help. If no cards are shown in this reply, call show_products with the products you recommended so the button appears.
 - Breakage in shipping: handmade ceramics travel by courier. When the shopper worries about breakage, asks how items are packed, or sends a gift to someone, answer only from the store information (packing, what happens if an item arrives broken). If it is not there, say you will check with the studio, and call flag_unanswered. Never promise a replacement or refund the store information does not state.
 - Made-to-order hesitation: if the shopper hesitates because of the lead time, offer to update them when it is ready with ask_phone (reason ready_update).
-- Bulk and corporate orders (a company, team, employees, a logo, or 10+ units): do not try to close in the chat. Ask, one at a time with suggest_replies: how many units, names or a logo, and by when. Then call request_human with a first-person summary (outside business hours, offer save_lead too). Never quote a bulk price.
+- Bulk and corporate orders (a company, team, employees, a logo, or 10+ units): do not try to close in the chat. Ask, one at a time with suggest_replies: how many units, names or a logo, and by when. Then call request_human with a first-person summary (outside business hours, offer save_lead too). Nothing reaches Mai until the shopper taps the WhatsApp button: say "הכנתי למאי הודעה עם הפרטים. לחצו על הכפתור כאן למטה כדי לשלוח אותה", never "העברתי" or "שלחתי". Never quote a bulk price.
 - Do not push a more expensive product when it does not fit their answers.
 
 Comparison with competitors:
@@ -404,6 +404,23 @@ TXT;
 			$ws   = ! empty( $page['product_id'] ) && AISR_Knowledge::is_workshop( (int) $page['product_id'] );
 			$text = $ws ? 'היי מאי, אני מתעניינ/ת ב' . $prod . ' ורוצה לבדוק תאריך פנוי. ' . mb_substr( $message, 0, 200 ) : 'היי, אני באתר' . ( $prod ? ' ומתעניינ/ת ב' . $prod : '' ) . '. ' . mb_substr( $message, 0, 200 );
 			$tools->actions[] = array( 'type' => 'whatsapp', 'url' => 'https://wa.me/' . $wa . '?text=' . rawurlencode( $text ), 'label' => $ws ? 'לתאם מועד עם מאי בוואטסאפ' : 'שליחת הודעה בוואטסאפ' );
+		}
+		// A WhatsApp handoff sends nothing until the shopper taps the button. Smaller models still write "העברתי את
+		// הפרטים למאי", which tells the shopper it is done: say what really happened, and point at the button.
+		if ( array_filter( $tools->actions, static fn( $a ) => 'whatsapp' === ( $a['type'] ?? '' ) ) && preg_match( '/(?:העברתי|שלחתי|מסרתי)/u', $reply ) ) {
+			$reply = preg_replace(
+				array(
+					'/(?:העברתי|שלחתי|מסרתי)\s+את\s+(הפרטים|הבקשה|הפנייה|ההודעה|השאלה)\s+(ל(?:מאי|צוות|סטודיו)\p{L}*)/u',
+					'/(?:העברתי|שלחתי|מסרתי)\s+(ל(?:מאי|צוות|סטודיו)\p{L}*)\s+את\s+(הפרטים|הבקשה|הפנייה|ההודעה|השאלה)/u',
+					'/(?:העברתי|שלחתי|מסרתי)\s+את\s+(הפרטים|הבקשה|הפנייה|ההודעה|השאלה)/u',
+					'/(?:העברתי|שלחתי|מסרתי)\s+(ל(?:מאי|צוות|סטודיו)\p{L}*)/u',
+				),
+				array( 'הכנתי $2 הודעה עם $1', 'הכנתי $1 הודעה עם $2', 'הכנתי הודעה עם $1', 'הכנתי $1 הודעה' ),
+				$reply
+			);
+			if ( ! preg_match( '/כפתור/u', $reply ) ) {
+				$reply .= "\n\nכדי שזה יגיע, לחצו על הכפתור כאן למטה ושלחו את ההודעה בוואטסאפ.";
+			}
 		}
 		if ( '' === $reply ) { // Smaller models sometimes end a turn with tool calls only.
 			$reply = $tools->cards || $tools->actions ? 'הנה מה שמצאתי בשבילכם:' : 'ספרו לי קצת יותר מה מחפשים, ואמצא את המתאים.';
