@@ -321,6 +321,7 @@ TXT;
 						if ( '' !== $prev && str_contains( $new, $prev ) ) {
 							$texts = array();
 						}
+						$texts   = self::drop_repeated_sentences( $texts, (string) $block['text'] );
 						$texts[] = (string) $block['text'];
 					} elseif ( 'tool_use' === ( $block['type'] ?? '' ) ) {
 						$results[] = array(
@@ -485,6 +486,38 @@ TXT;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * A sentence the model wrote before a tool call and again after it ("מתי אתם צריכים את הכוסות?" twice) is shown
+	 * once: the earlier copy is removed, so the later one keeps the context written around it.
+	 */
+	public static function drop_repeated_sentences( array $texts, string $next ): array {
+		$norm  = static fn( $t ) => preg_replace( '/[\s\p{P}]+/u', ' ', mb_strtolower( trim( (string) $t ) ) );
+		$split = static fn( $t ) => preg_split( '/(?<=[.?!])\s+/u', trim( (string) $t ), -1, PREG_SPLIT_NO_EMPTY );
+		$later = array();
+		foreach ( $split( $next ) as $sentence ) {
+			$n = trim( $norm( $sentence ) );
+			if ( mb_strlen( $n ) >= 8 ) {
+				$later[ $n ] = true;
+			}
+		}
+		if ( ! $later ) {
+			return $texts;
+		}
+		$out = array();
+		foreach ( $texts as $text ) {
+			$lines = array();
+			foreach ( preg_split( "/\n/u", (string) $text ) as $line ) {
+				$keep    = array_filter( $split( $line ), static fn( $sentence ) => ! isset( $later[ trim( $norm( $sentence ) ) ] ) );
+				$lines[] = implode( ' ', $keep );
+			}
+			$text = trim( preg_replace( "/\n{3,}/", "\n\n", implode( "\n", $lines ) ) );
+			if ( '' !== $text ) {
+				$out[] = $text;
+			}
+		}
+		return $out;
 	}
 
 	/** Split a reply into chat bubbles (one per paragraph, at most 4). */
