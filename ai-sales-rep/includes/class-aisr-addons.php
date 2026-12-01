@@ -202,6 +202,75 @@ class AISR_Addons {
 		return array_slice( $out, 0, $limit );
 	}
 
+	/**
+	 * Free shipping: how much the cart is missing and 1-3 one-click items that close the gap,
+	 * preferring items that fit what is already in the cart.
+	 */
+	public static function for_free_shipping( int $limit = 3 ): array {
+		$min = (float) AISR_Knowledge::free_shipping_min();
+		if ( $min <= 0 ) {
+			return array( 'store_has_free_shipping' => false );
+		}
+		$cart = self::cart_state();
+		$gap  = (float) ceil( $min - $cart['total'] );
+		$out  = array(
+			'free_shipping_from' => $min,
+			'cart_subtotal'      => $cart['total'],
+			'missing'            => max( 0, $gap ),
+			'qualifies'          => $gap <= 0,
+			'free_pickup'        => AISR_Frontend::has_pickup(),
+		);
+		if ( $gap <= 0 || ! $cart['ids'] ) {
+			$out['items'] = array();
+			return $out;
+		}
+
+		// 1. Items that go with what is in the cart and close the gap.
+		$best = array();
+		foreach ( array_unique( $cart['ids'] ) as $pid ) {
+			foreach ( self::for_product( $pid, array( 'cart_ids' => $cart['ids'], 'cart_total' => $cart['total'], 'main_price' => 100000 ), 12 ) as $a ) {
+				if ( empty( $a['free_ship'] ) ) {
+					continue;
+				}
+				if ( ! isset( $best[ $a['id'] ] ) || $a['score'] > $best[ $a['id'] ]['score'] ) {
+					$best[ $a['id'] ] = $a;
+				}
+			}
+		}
+		usort( $best, static fn( $a, $b ) => $b['score'] <=> $a['score'] );
+		$items = array_slice( array_values( $best ), 0, $limit );
+
+		// 2. Not enough: popular one-click items priced just above the gap.
+		if ( count( $items ) < $limit ) {
+			$have = array_merge( wp_list_pluck( $items, 'id' ), $cart['ids'] );
+			$sold = AISR_Growth::sales_30d();
+			$pool = array();
+			foreach ( wc_get_products( array( 'status' => 'publish', 'limit' => 400, 'type' => 'simple', 'stock_status' => 'instock' ) ) as $p ) {
+				$id    = $p->get_id();
+				$price = (float) wc_get_price_to_display( $p );
+				if ( in_array( $id, $have, true ) || $price < $gap || $price > $gap + 120 || ! $p->is_purchasable() || AISR_Knowledge::is_workshop( $id ) || ! AISR_Knowledge::quick_addable( $p ) ) {
+					continue;
+				}
+				$pool[] = array(
+					'id'        => $id,
+					'name'      => $p->get_name(),
+					'price'     => AISR_Knowledge::plain_price( $p ),
+					'reason'    => 'משלים את ההזמנה למשלוח חינם',
+					'score'     => (int) ( $sold[ $id ] ?? 0 ) * 10 - ( $price - $gap ) / 10,
+					'free_ship' => true,
+				);
+			}
+			usort( $pool, static fn( $a, $b ) => $b['score'] <=> $a['score'] );
+			$items = array_merge( $items, array_slice( $pool, 0, $limit - count( $items ) ) );
+		}
+
+		$out['items'] = array_map(
+			static fn( $a ) => array( 'id' => $a['id'], 'name' => $a['name'], 'price' => $a['price'], 'why' => $a['reason'] ),
+			$items
+		);
+		return $out;
+	}
+
 	/** What is in the visitor's cart now: product ids and the displayed subtotal. */
 	public static function cart_state(): array {
 		$ids   = array();

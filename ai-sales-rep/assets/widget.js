@@ -139,6 +139,30 @@
 			return j;
 		});
 	}
+	// The live cart (pages are cached, so totals never come from the HTML): cb(gap to free shipping, subtotal).
+	function cartGap(cb) {
+		if (!C.freeShipMin) return;
+		fetch(C.storeApi + '/cart', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (cart) {
+			var t = cart && cart.totals; if (!t) return;
+			var unit = Math.pow(10, t.currency_minor_unit || 0);
+			var sub = (parseInt(t.total_items, 10) + parseInt(t.total_items_tax || 0, 10)) / unit;
+			cb(Math.ceil(C.freeShipMin - sub), sub);
+		}).catch(function () { /* ignore */ });
+	}
+	// After something was added from the chat: say once how much is missing for free shipping (a template, no AI cost).
+	function freeShipNudgeSoon() {
+		if (!C.freeShipMin || !C.freeShipGap || get(SS, 'fs_nudged', false)) return;
+		setTimeout(function () {
+			if (busy) return;
+			cartGap(function (gap, sub) {
+				if (!(sub > 0 && gap > 0 && gap <= freeShipWindow()) || get(SS, 'fs_nudged', false)) return;
+				set(SS, 'fs_nudged', true);
+				bubble('bot', 'חסרים לכם עוד ' + gap + ' ₪ למשלוח חינם 🙂 רוצים שאציע משהו שמשתלב עם מה שבחרתם?');
+				setChips(['מה להוסיף למשלוח חינם?', 'לא תודה']);
+				track('shown', { trigger: 'freeship_gap' });
+			});
+		}, 1400);
+	}
 	function refreshMiniCart() {
 		try { if (window.jQuery) window.jQuery(document.body).trigger('wc_fragment_refresh'); } catch (e) { /* ignore */ }
 		try { document.body.dispatchEvent(new CustomEvent('wc-blocks_added_to_cart')); } catch (e) { /* ignore */ }
@@ -384,7 +408,7 @@
 			btn.addEventListener('click', function () {
 				btn.disabled = true; btn.textContent = 'מוסיף…';
 				storeApi('/cart/add-item', { id: p.id, quantity: 1 }).then(function () {
-					btn.textContent = 'נוסף לסל ✓'; refreshMiniCart(); track('add_to_cart', { trigger: 'card' }); setChips(['מה מתאים לזה?']);
+					btn.textContent = 'נוסף לסל ✓'; refreshMiniCart(); freeShipNudgeSoon(); track('add_to_cart', { trigger: 'card' }); setChips(['מה מתאים לזה?']);
 				}).catch(function () { btn.disabled = false; btn.textContent = 'לעמוד המוצר'; btn.onclick = function () { location.href = p.url; }; });
 			});
 		} else {
@@ -443,7 +467,7 @@
 			btn.addEventListener('click', function () {
 				btn.disabled = true; btn.textContent = 'מוסיף…';
 				storeApi('/cart/add-item', { id: p.id, quantity: 1 }).then(function () {
-					btn.textContent = 'נוסף לסל ✓'; refreshMiniCart(); track('add_to_cart', { trigger: 'card' }); set(SS, 'added', true); setChips(['מה מתאים לזה?']);
+					btn.textContent = 'נוסף לסל ✓'; refreshMiniCart(); freeShipNudgeSoon(); track('add_to_cart', { trigger: 'card' }); set(SS, 'added', true); setChips(['מה מתאים לזה?']);
 				}).catch(function () { btn.disabled = false; btn.textContent = 'לעמוד המוצר'; btn.onclick = function () { location.href = p.url; }; });
 			});
 		} else if (p.options || (p.in_stock && !p.workshop)) {
@@ -548,7 +572,7 @@
 		b.addEventListener('click', function () {
 			b.disabled = true; b.textContent = 'מוסיף…';
 			storeApi('/cart/add-item', { id: p.id, quantity: 1 }).then(function () {
-				b.textContent = 'נוסף לסל ✓'; refreshMiniCart(); track('add_to_cart', { trigger: 'addon' }); onAdded();
+				b.textContent = 'נוסף לסל ✓'; refreshMiniCart(); freeShipNudgeSoon(); track('add_to_cart', { trigger: 'addon' }); onAdded();
 			}).catch(function () { b.disabled = false; b.textContent = 'לעמוד המוצר'; b.onclick = function () { location.href = p.url; }; });
 		});
 		box.appendChild(b);
@@ -661,7 +685,7 @@
 				Object.keys(fsel).forEach(function (k) { var val = fsel[k]; if (Array.isArray(val) ? val.length : String(val).trim()) fields[k] = val; });
 				go.disabled = true; go.textContent = 'מוסיף…';
 				wcAjaxAdd({ id: v ? v.id : s.id, qty: qty, groups: s.groups, fields: fields, attrs: sel }).then(function () {
-					refreshMiniCart(); track('add_to_cart', { trigger: 'sheet' }); set(SS, 'added', true);
+					refreshMiniCart(); freeShipNudgeSoon(); track('add_to_cart', { trigger: 'sheet' }); set(SS, 'added', true);
 					mode.onAdded(parts.join(' · ') + (qty > 1 ? ' · ' + qty + ' יח׳' : ''));
 				}).catch(function () {
 					go.disabled = false; go.textContent = 'לא הצלחתי להוסיף. לעמוד המוצר'; go.dataset.failed = '1';
@@ -691,7 +715,7 @@
 				var chain = Promise.resolve();
 				addable.forEach(function (p) { chain = chain.then(function () { return storeApi('/cart/add-item', { id: p.id, quantity: 1 }); }); });
 				chain.then(function () {
-					all.textContent = choose.length ? 'נוסף לסל ✓ · את ' + choose.map(function (p) { return p.name; }).join(', ') + ' בוחרים בעמוד המוצר' : 'הסט נוסף לסל ✓'; refreshMiniCart(); track('add_to_cart', { trigger: 'bundle' }); set(SS, 'added', true);
+					all.textContent = choose.length ? 'נוסף לסל ✓ · את ' + choose.map(function (p) { return p.name; }).join(', ') + ' בוחרים בעמוד המוצר' : 'הסט נוסף לסל ✓'; refreshMiniCart(); freeShipNudgeSoon(); track('add_to_cart', { trigger: 'bundle' }); set(SS, 'added', true);
 				}).catch(function () { all.disabled = false; all.textContent = 'לא הצלחנו להוסיף. נסו שוב'; });
 			});
 			box.appendChild(all);
@@ -733,7 +757,7 @@
 			wcAjaxAdd(a).then(function () {
 				var done = '✓ נוסף לסל: ' + a.name + (a.summary ? ' · ' + a.summary : '') + (a.gift ? ' · עם הברכה' : '');
 				box2.textContent = done;
-				refreshMiniCart(); track('add_to_cart', { trigger: 'chat' }); set(SS, 'added', true);
+				refreshMiniCart(); freeShipNudgeSoon(); track('add_to_cart', { trigger: 'chat' }); set(SS, 'added', true);
 				if (!C.cartUrl) return;
 				var go = el('a', 'aisr-btn', 'למעבר לתשלום'); go.href = C.cartUrl;
 				var timer = null, tick = null;
@@ -1088,6 +1112,7 @@
 			if (!prevVisitProduct || !prevVisitProduct.name) return;
 			text = text.replace('{prev}', prevVisitProduct.name);
 		}
+		text = text.replace(/\{[a-z_]+\}/g, '').replace(/\s{2,}/g, ' ').trim(); // Never show a placeholder that had no value.
 		fired = true; set(SS, 'proactive', true); currentTrigger = trigger; firedSet[trigger] = true; lastShownAt = Date.now(); dbg('  SHOWN');
 		pendingOpener = { trigger: trigger, text: text, replies: o.replies };
 		if (trigger === 'gallery') {
@@ -1257,7 +1282,13 @@
 		return !!(m && parseFloat(m[1]) > 0);
 	}
 	if (page.type === 'checkout') {
-		var shipCheck = function () { if (shippingCharged()) fire('shipping_cost', true); };
+		var shipCheck = function () {
+			if (!shippingCharged()) return;
+			if (!C.freeShipMin) { fire('shipping_cost', true, { freeship_hint: '' }); return; }
+			cartGap(function (gap) {
+				fire('shipping_cost', true, { freeship_hint: gap > 0 ? 'חסרים לכם עוד ' + gap + ' ₪ למשלוח חינם (מעל ' + Math.round(C.freeShipMin) + ' ₪). ' : '' });
+			});
+		};
 		if (window.jQuery) window.jQuery(document.body).on('updated_checkout', function () { setTimeout(shipCheck, 500); });
 		setTimeout(shipCheck, 5000);
 		// Opened the coupon field and did not apply a coupon within 20 seconds.
@@ -1328,15 +1359,13 @@
 	}
 
 	// Close to the free-shipping threshold: offer one small item that completes the cart.
+	// A gap up to the store setting, or up to half the threshold, is worth an offer (e.g. 130 ₪ of 299 ₪).
+	function freeShipWindow() { return Math.max(C.freeShipGap || 0, (C.freeShipMin || 0) * 0.5); }
 	function checkFreeShip() {
 		if (!C.freeShipMin || !C.freeShipGap) return;
-		fetch(C.storeApi + '/cart', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (cart) {
-			var t = cart && cart.totals; if (!t) return;
-			var unit = Math.pow(10, t.currency_minor_unit || 0);
-			var sub = (parseInt(t.total_items, 10) + parseInt(t.total_items_tax || 0, 10)) / unit;
-			var gap = Math.ceil(C.freeShipMin - sub);
-			if (sub > 0 && gap > 0 && gap <= C.freeShipGap) fire('freeship_gap', true, { gap: gap });
-		}).catch(function () { /* ignore */ });
+		cartGap(function (gap, sub) {
+			if (sub > 0 && gap > 0 && gap <= freeShipWindow()) fire('freeship_gap', true, { gap: gap });
+		});
 	}
 	if (window.jQuery) window.jQuery(document.body).on('added_to_cart', function () { setTimeout(checkFreeShip, 1500); });
 	if (page.type === 'cart') setTimeout(checkFreeShip, 2500);

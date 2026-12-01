@@ -96,6 +96,11 @@ class AISR_Tools {
 				),
 			),
 			array(
+				'name'        => 'free_shipping_addons',
+				'description' => 'Exactly how much the cart is missing for free shipping, whether free pickup exists, and 1-3 one-click in-stock items that fit the cart and close the gap. Call it whenever the cart does not qualify and the shopper talks about shipping, delivery cost or checkout, asks what is missing for free shipping, or answers your proactive message about shipping. Then say the exact missing amount and show the best one or two items with show_products.',
+				'inputSchema' => array( 'type' => 'object', 'properties' => new \stdClass() ),
+			),
+			array(
 				'name'        => 'show_reviews',
 				'description' => 'Show a card with 1-2 real customer reviews from this store (quoted word for word, first name only) and the store rating on Google. Use it once per conversation when the shopper hesitates, asks about quality or whether the studio can be trusted, compares with another shop, says it is expensive, or the conversation opened because they copied the product name or were about to leave. Pass the product they are looking at; reviews of similar products are used when it has none. Do not quote or paraphrase reviews in your own text: the card shows them.',
 				'inputSchema' => array(
@@ -268,6 +273,7 @@ class AISR_Tools {
 				'show_products'   => $this->show_products( $input ),
 				'show_bundle'     => $this->show_bundle( $input ),
 				'show_reviews'    => $this->show_reviews( $input ),
+				'free_shipping_addons' => AISR_Addons::for_free_shipping(),
 				'set_gift_message' => $this->set_gift_message( $input ),
 				'join_waitlist'   => empty( $input['consent'] ) ? array( 'error' => 'consent_required' ) : array( 'saved' => AISR_Growth::join_waitlist( (int) ( $input['product_id'] ?? 0 ), (string) ( $input['name'] ?? '' ), (string) ( $input['phone'] ?? '' ) ) ),
 				'remind_me'       => empty( $input['consent'] ) ? array( 'error' => 'consent_required' ) : array( 'saved' => AISR_Growth::add_reminder( (string) ( $input['date'] ?? '' ), (string) ( $input['occasion'] ?? '' ), (string) ( $input['name'] ?? '' ), (string) ( $input['phone'] ?? '' ), (string) ( $input['email'] ?? '' ), (array) ( $input['product_ids'] ?? array() ) ) ),

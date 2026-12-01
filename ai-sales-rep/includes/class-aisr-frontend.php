@@ -90,7 +90,7 @@ class AISR_Frontend {
 	}
 
 	/** Whether the store offers local pickup in any shipping zone. */
-	private static function has_pickup(): bool {
+	public static function has_pickup(): bool {
 		if ( ! class_exists( 'WC_Shipping_Zones' ) ) {
 			return false;
 		}
@@ -122,7 +122,7 @@ class AISR_Frontend {
 			'freeship_gap'       => array( 'חסרים לכם {gap} ₪ למשלוח חינם 🙂 רוצים שאציע משהו קטן שמתאים למה שבסל?', array( 'כן, תציעו', 'לא תודה' ) ),
 			'holiday_made'       => array( 'רק שתדעו 🙂 את {product} מכינים בהזמנה (כ-{made_days} ימי עסקים), ולכן כנראה זה לא יגיע עד {holiday}. רוצים שאציע משהו דומה שמוכן במלאי?', array( 'כן, מה יש במלאי?', 'לא דחוף לי' ) ),
 			'checkout_help'      => array( 'שאלה על משלוח או תשלום? אני כאן 🙂 {payment_line}', array( 'אמצעי תשלום', 'זמן משלוח', 'איסוף עצמי' ) ),
-			'shipping_cost'      => array( 'שמתם לב לעלות המשלוח? {freeship_hint}{pickup_hint}רוצים שאבדוק מה הכי משתלם?', array( 'מה האפשרויות?', 'מה חסר למשלוח חינם?' ) ),
+			'shipping_cost'      => array( 'שמתם לב לעלות המשלוח? {freeship_hint}{pickup_hint}רוצים שאציע משהו שמשלים את ההזמנה?', array( 'מה להוסיף למשלוח חינם?', 'אפשרויות המשלוח' ) ),
 			'add_error'          => array( 'משהו לא הסתדר בהוספה לסל? לפעמים צריך לבחור קודם אפשרות, למשל כמות או צבע. רוצים שאעזור?', array( 'כן, תעזרו לי', 'איזה אפשרויות יש?' ) ),
 			'search_empty'       => array( 'לא מצאנו "{query}" 🙂 ספרו לי מה מחפשים, ואמצא משהו דומה.', array( 'מתנה', 'כוסות וספלים', 'כלי הגשה' ) ),
 			'rage_click'         => array( 'משהו לא עובד? אפשר להזמין דרכי או לדבר עם הצוות.', array( 'להזמין דרך הצ׳אט', 'לדבר עם הצוות' ) ),
@@ -206,7 +206,7 @@ class AISR_Frontend {
 			'deadline'      => ( $hd = AISR_Knowledge::holiday() ) ? $hd['deadlineText'] : '',
 			'persona'       => $s['persona_name'] ?: 'הנציגה',
 			'payment_line'  => $s['payment_summary'] ? 'אפשר לשלם ב' . $s['payment_summary'] . '.' : '',
-			'freeship_hint' => ( $fm = AISR_Knowledge::free_shipping_min() ) ? 'מעל ' . (int) $fm . ' ₪ המשלוח חינם. ' : '',
+			'freeship_hint' => '{freeship_hint}', // Filled in the browser from the live cart (pages are cached).
 			'pickup_hint'   => self::has_pickup() ? 'יש גם איסוף עצמי בלי עלות. ' : '',
 		);
 		$emoji = 'friendly' === $s['persona_template'];
